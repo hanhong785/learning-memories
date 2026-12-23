@@ -18,10 +18,11 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="assets/css/style.css?v=11">
+  <link rel="stylesheet" href="assets/css/style.css?v=14">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
+  <canvas id="fxCanvas" aria-hidden="true"></canvas>
 
   <header class="topbar" id="topbar">
     <div class="topbar-inner">
@@ -47,6 +48,10 @@
       </div>
 
       <div class="topbar-actions">
+        <button class="icon-btn music-toggle" id="musicToggle" type="button" aria-haspopup="dialog" aria-controls="musicModal" aria-expanded="false" aria-label="音乐" title="音乐">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l10-2v12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6.5" cy="18" r="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="16.5" cy="16" r="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+          <span class="music-live-indicator" aria-hidden="true"></span>
+        </button>
         <button class="checkin-btn" id="checkinBtn" type="button" aria-haspopup="dialog" aria-controls="checkinModal" aria-label="学习打卡，今日未打卡" title="学习打卡，今日未打卡">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 3v4M16 3v4M3 10h18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M8.5 15l2.2 2.2 4.3-4.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <span class="checkin-label" id="checkinLabel">打卡</span>
@@ -79,6 +84,10 @@
     <div class="modal-panel note-modal-panel" id="noteModalPanel" tabindex="-1"></div>
   </div>
 
+  <div class="modal music-modal" id="musicModal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="musicTitle">
+    <div class="modal-panel music-panel" id="musicPanel" tabindex="-1"></div>
+  </div>
+
   <div class="drawer-backdrop" id="drawerBackdrop" aria-hidden="true"></div>
   <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="drawerTitle">
     <div class="drawer-inner" id="drawerInner"></div>
@@ -94,6 +103,7 @@
   <script src="data/computer.js"></script>
   <script src="data/mechanical.js"></script>
   <script src="data/recommendations.js"></script>
-  <script src="assets/js/app.js?v=11"></script>
+  <script src="assets/js/app.js?v=12"></script>
+  <script src="assets/js/music.js?v=3"></script>
 </body>
 </html>
