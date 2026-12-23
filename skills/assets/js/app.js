@@ -13,6 +13,8 @@
   var CHECKIN_KEY = 'skills-checkin-v1';
   var THEME_KEY = 'skills-theme';
   var PUSH_LEARNED_KEY = 'skills-push-learned-v1';
+  var PUSH_HISTORY_KEY = 'skills-push-history-v1';
+  var PUSH_HISTORY_LIMIT = 500;
   var NOTE_DB_NAME = 'skills-diary-db';
   var NOTE_MAX_FILE_SIZE = 50 * 1024 * 1024;
   var STATUS_LABELS = { todo: '未学习', learning: '在学中', done: '已学完' };
@@ -82,6 +84,7 @@
 
   var statuses = loadStatuses();
   var pushLearned = loadPushLearned();
+  var pushHistory = loadPushHistory();
   var pushCache = new Map();
   var sectionItemCache = new Map();
   var pushState = null;
@@ -1825,6 +1828,11 @@
         '<span class="nav-title">已学完目录</span>' +
         '<span class="nav-count" data-status-count="done">' + counts.done.toLocaleString('zh-CN') + '</span>' +
       '</a>' +
+      '<a class="nav-link nav-study-link" href="#/pushes" data-nav-kind="pushes">' +
+        '<span class="nav-status-dot tri-dot-push" aria-hidden="true"></span>' +
+        '<span class="nav-title">推送记录</span>' +
+        '<span class="nav-count" data-push-history-count>' + pushHistory.length.toLocaleString('zh-CN') + '</span>' +
+      '</a>' +
       '<a class="nav-link nav-study-link" href="#/diary" data-nav-kind="diary">' +
         '<span class="nav-status-dot tri-dot-note" aria-hidden="true"></span>' +
         '<span class="nav-title">学习日记</span>' +
@@ -1900,6 +1908,11 @@
 
     if (route.name === 'diary') {
       markNavLink(ui.sidebarNav.querySelector('[data-nav-kind="diary"]'));
+      return;
+    }
+
+    if (route.name === 'pushes') {
+      markNavLink(ui.sidebarNav.querySelector('[data-nav-kind="pushes"]'));
       return;
     }
 
@@ -2305,6 +2318,12 @@
                 '<strong data-status-count="done">' + allStats.done.toLocaleString('zh-CN') + '</strong>' +
                 '<span class="arrow" aria-hidden="true">→</span>' +
               '</a>' +
+              '<a class="hero-study-link" href="#/pushes">' +
+                '<span class="hero-study-dot tri-dot-push" aria-hidden="true"></span>' +
+                '<span>推送记录</span>' +
+                '<strong data-push-history-count>' + pushHistory.length.toLocaleString('zh-CN') + '</strong>' +
+                '<span class="arrow" aria-hidden="true">→</span>' +
+              '</a>' +
               '<a class="hero-study-link" href="#/diary">' +
                 '<span class="hero-study-dot tri-dot-note" aria-hidden="true"></span>' +
                 '<span>学习日记</span>' +
@@ -2499,6 +2518,139 @@
     }
     urls.add(url);
     savePushLearned();
+    markPushHistoryLearned(itemKey, url);
+  }
+
+  function loadPushHistory() {
+    var list = [];
+    try {
+      var raw = localStorage.getItem(PUSH_HISTORY_KEY);
+      if (!raw) return list;
+      var data = JSON.parse(raw);
+      if (!Array.isArray(data)) return list;
+      data.forEach(function (entry) {
+        if (entry && typeof entry === 'object' && entry.id && entry.url && entry.itemKey) list.push(entry);
+      });
+    } catch (error) {
+      /* ignore */
+    }
+    return list;
+  }
+
+  function savePushHistory() {
+    try {
+      localStorage.setItem(PUSH_HISTORY_KEY, JSON.stringify(pushHistory));
+    } catch (error) {
+      /* ignore */
+    }
+  }
+
+  function pushHistoryId(itemKey, url) {
+    return itemKey + '|' + url;
+  }
+
+  function findPushHistoryEntry(itemKey, url) {
+    var id = pushHistoryId(itemKey, url);
+    for (var i = 0; i < pushHistory.length; i += 1) {
+      if (pushHistory[i].id === id) return pushHistory[i];
+    }
+    return null;
+  }
+
+  function isPushHistoryLearned(entry) {
+    if (!entry) return false;
+    var urls = pushLearned.get(entry.itemKey);
+    return !!(urls && urls.has(entry.url));
+  }
+
+  function pushHistoryLearnedCount() {
+    return pushHistory.reduce(function (count, entry) {
+      return count + (isPushHistoryLearned(entry) ? 1 : 0);
+    }, 0);
+  }
+
+  function recordPushHistory(target, results) {
+    if (!target || !Array.isArray(results) || !results.length) return;
+    var now = Date.now();
+    var changed = false;
+    results.forEach(function (rec) {
+      if (!rec || typeof rec.url !== 'string') return;
+      var entry = findPushHistoryEntry(target.key, rec.url);
+      var learned = isPushHistoryLearned({ itemKey: target.key, url: rec.url });
+      if (!entry) {
+        entry = {
+          id: pushHistoryId(target.key, rec.url),
+          itemKey: target.key,
+          itemName: target.name,
+          domainId: target.domain && target.domain.id ? target.domain.id : '',
+          sectionId: target.section && target.section.id ? target.section.id : '',
+          sectionTitle: target.section && target.section.title ? target.section.title : '',
+          groupId: target.group && target.group.id ? target.group.id : '',
+          groupTitle: target.group && target.group.title ? target.group.title : '',
+          url: rec.url,
+          title: rec.title || '',
+          source: rec.source || '',
+          preview: rec.preview || '',
+          kind: rec.kind || '网页',
+          firstShownAt: now,
+          lastShownAt: now,
+          timesShown: 1,
+          learnedAt: learned ? now : null
+        };
+        pushHistory.unshift(entry);
+      } else {
+        entry.title = rec.title || entry.title;
+        entry.source = rec.source || entry.source;
+        entry.preview = rec.preview || entry.preview;
+        entry.kind = rec.kind || entry.kind;
+        entry.itemName = target.name || entry.itemName;
+        entry.domainId = target.domain && target.domain.id ? target.domain.id : entry.domainId;
+        entry.sectionId = target.section && target.section.id ? target.section.id : entry.sectionId;
+        entry.sectionTitle = target.section && target.section.title ? target.section.title : entry.sectionTitle;
+        entry.groupId = target.group && target.group.id ? target.group.id : entry.groupId;
+        entry.groupTitle = target.group && target.group.title ? target.group.title : entry.groupTitle;
+        entry.lastShownAt = now;
+        entry.timesShown = (entry.timesShown || 1) + 1;
+        if (learned && !entry.learnedAt) entry.learnedAt = now;
+      }
+      changed = true;
+    });
+    if (!changed) return;
+    pushHistory.sort(function (a, b) {
+      return (b.firstShownAt || 0) - (a.firstShownAt || 0);
+    });
+    if (pushHistory.length > PUSH_HISTORY_LIMIT) pushHistory.length = PUSH_HISTORY_LIMIT;
+    savePushHistory();
+    updatePushHistoryCountUI();
+  }
+
+  function markPushHistoryLearned(itemKey, url) {
+    var entry = findPushHistoryEntry(itemKey, url);
+    if (!entry) return;
+    entry.learnedAt = Date.now();
+    savePushHistory();
+    updatePushHistoryCountUI();
+  }
+
+  function updatePushHistoryCountUI() {
+    var count = pushHistory.length.toLocaleString('zh-CN');
+    var learnedCount = pushHistoryLearnedCount().toLocaleString('zh-CN');
+    document.querySelectorAll('[data-push-history-count]').forEach(function (element) {
+      element.textContent = count;
+    });
+    document.querySelectorAll('[data-push-history-learned-count]').forEach(function (element) {
+      element.textContent = learnedCount;
+    });
+  }
+
+  function formatPushHistoryTime(value) {
+    var date = new Date(value);
+    if (isNaN(date.getTime())) return '';
+    var now = new Date();
+    var datePart = date.getFullYear() === now.getFullYear()
+      ? (date.getMonth() + 1) + '月' + date.getDate() + '日'
+      : date.getFullYear() + '年' + (date.getMonth() + 1) + '月' + date.getDate() + '日';
+    return datePart + ' ' + pad2(date.getHours()) + ':' + pad2(date.getMinutes());
   }
 
   function pushUnseenResults(itemKey, results) {
@@ -2598,6 +2750,7 @@
         '</div>' +
       '</div>' +
       '<div class="web-picks-actions">' +
+        '<a class="web-picks-history" href="#/pushes">历史</a>' +
         '<button type="button" class="web-picks-refresh" data-action="push-next"' + (disableNext ? ' disabled' : '') + '>换一批</button>' +
         '<a class="web-picks-search" href="' + escapeAttr(pushSearchUrl(target)) + '" target="_blank" rel="noopener noreferrer" aria-label="在网络上搜索更多' + escapeAttr(target.name) + '相关讲解">全网搜索' + ICON.external + '</a>' +
       '</div>' +
@@ -2639,6 +2792,7 @@
   }
 
   function webPicksLiveMarkup(domain, section, target, results, mode) {
+    recordPushHistory(target, results);
     return '<section class="web-picks web-picks-live" aria-labelledby="web-picks-title">' +
       webPicksLiveHeaderMarkup(domain, section, target, false, mode) +
       '<div class="web-picks-grid">' + results.map(function (rec) { return webPickLiveMarkup(rec, target); }).join('') + '</div>' +
@@ -3208,6 +3362,101 @@
     setPageTitle(title + ' · Skills 硬技能体系');
   }
 
+  function pushHistoryItemHref(entry) {
+    if (!entry.domainId || !entry.sectionId) return '#/';
+    var href = '#/' + encodeURIComponent(entry.domainId) + '/section/' + encodeURIComponent(entry.sectionId);
+    var params = [];
+    if (entry.groupId) params.push('group=' + encodeURIComponent(entry.groupId));
+    if (entry.itemName) params.push('item=' + encodeURIComponent(entry.itemName));
+    if (params.length) href += '?' + params.join('&');
+    return href;
+  }
+
+  function pushHistoryItemMarkup(entry) {
+    var url = safeExternalUrl(entry.url);
+    if (!url) return '';
+    var learned = isPushHistoryLearned(entry);
+    var title = entry.title || entry.url;
+    var context = [entry.sectionTitle, entry.groupTitle].filter(Boolean).join(' · ');
+    var learnedBadge = learned
+      ? '<span class="push-history-status" title="' + escapeAttr(entry.learnedAt ? '已学完于 ' + formatPushHistoryTime(entry.learnedAt) : '已学完') + '">已学完</span>'
+      : '';
+    return '<article class="push-history-item">' +
+      '<div class="push-history-top">' +
+        '<span class="web-pick-kind">' + escapeHtml(entry.kind || '网页') + '</span>' +
+        '<span class="push-history-date">首次推送 ' + escapeHtml(formatPushHistoryTime(entry.firstShownAt)) + '</span>' +
+        learnedBadge +
+      '</div>' +
+      '<h2 class="push-history-title"><a href="' + escapeAttr(url) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(title) + '</a></h2>' +
+      '<p class="push-history-context">' +
+        '<a href="' + escapeAttr(pushHistoryItemHref(entry)) + '">' + escapeHtml(entry.itemName || entry.itemKey) + '</a>' +
+        (context ? '<span>' + escapeHtml(context) + '</span>' : '') +
+      '</p>' +
+      (entry.preview ? '<p class="push-history-preview">' + escapeHtml(entry.preview) + '</p>' : '') +
+      '<div class="push-history-foot">' +
+        '<span class="web-pick-source">' + escapeHtml(entry.source || '网络资料') + '</span>' +
+        '<div class="push-history-actions">' +
+          (learned ? '' : '<button type="button" class="web-pick-learned" data-action="push-history-learn" data-push-item="' + escapeAttr(entry.itemKey) + '" data-push-url="' + escapeAttr(url) + '">' + ICON.check + '<span>已学完</span></button>') +
+          '<a class="web-pick-more" href="' + escapeAttr(url) + '" target="_blank" rel="noopener noreferrer">阅读全文' + ICON.external + '</a>' +
+        '</div>' +
+      '</div>' +
+    '</article>';
+  }
+
+  function pushHistoryEmptyMarkup(filter) {
+    var learned = filter === 'learned';
+    return '<div class="empty-state catalog-empty">' +
+      '<div class="empty-icon">' + ICON.search + '</div>' +
+      '<h2>' + (learned ? '还没有已学完的推送' : '还没有推送记录') + '</h2>' +
+      '<p>' + (learned ? '在推送卡片或本页点「已学完」后，对应内容会出现在这里。' : '打开任意模块页，按条目推送的网络讲解会记录在这里。') + '</p>' +
+      '<div class="empty-suggestions"><a href="#/computer">浏览计算机体系</a><a href="#/mechanical">浏览机械体系</a></div>' +
+    '</div>';
+  }
+
+  function renderPushHistory(route) {
+    var filter = route.filter === 'learned' ? 'learned' : 'all';
+    var allCount = pushHistory.length;
+    var learnedCount = pushHistoryLearnedCount();
+    var entries = pushHistory.filter(function (entry) {
+      return safeExternalUrl(entry.url) && (filter !== 'learned' || isPushHistoryLearned(entry));
+    }).sort(function (a, b) {
+      return (b.firstShownAt || 0) - (a.firstShownAt || 0);
+    });
+    var content = entries.length
+      ? '<div class="push-history-list">' + entries.map(pushHistoryItemMarkup).join('') + '</div>'
+      : pushHistoryEmptyMarkup(filter);
+    var title = '推送记录';
+
+    ui.main.innerHTML =
+      '<div class="view push-history-view">' +
+        breadcrumbMarkup([
+          { label: '总览', href: '#/' },
+          { label: title }
+        ]) +
+        '<header class="page-head">' +
+          '<p class="eyebrow">RECOMMENDATION HISTORY</p>' +
+          '<h1 class="page-title">' + title + '</h1>' +
+          '<p class="page-desc">查看曾经推送过的网络讲解；标记为已学完的内容会保留在这里。</p>' +
+          '<div class="meta-row">' +
+            '<span class="meta-chip"><strong>' + allCount.toLocaleString('zh-CN') + '</strong> 条推送</span>' +
+            '<span class="meta-chip"><strong>' + learnedCount.toLocaleString('zh-CN') + '</strong> 条已学完</span>' +
+          '</div>' +
+        '</header>' +
+        '<nav class="catalog-tabs" aria-label="推送记录筛选">' +
+          '<a class="catalog-tab' + (filter === 'all' ? ' is-active' : '') + '" href="#/pushes">' +
+            '<i class="tri-dot-push" aria-hidden="true"></i>全部<span data-push-history-count>' + allCount.toLocaleString('zh-CN') + '</span>' +
+          '</a>' +
+          '<a class="catalog-tab' + (filter === 'learned' ? ' is-active' : '') + '" href="#/pushes?filter=learned">' +
+            '<i class="tri-dot-done" aria-hidden="true"></i>已学完<span data-push-history-learned-count>' + learnedCount.toLocaleString('zh-CN') + '</span>' +
+          '</a>' +
+        '</nav>' +
+        content +
+        siteFooterMarkup() +
+      '</div>';
+
+    setPageTitle(title + ' · Skills 硬技能体系');
+  }
+
   function renderNotFound() {
     ui.main.innerHTML =
       '<div class="view">' +
@@ -3251,6 +3500,11 @@
     if (parts[0] === 'diary') {
       if (parts.length !== 1) return { name: 'notfound' };
       return { name: 'diary' };
+    }
+
+    if (parts[0] === 'pushes') {
+      if (parts.length !== 1) return { name: 'notfound' };
+      return { name: 'pushes', filter: params.get('filter') === 'learned' ? 'learned' : 'all' };
     }
 
     var domain = domainsById.get(parts[0]);
@@ -3342,6 +3596,9 @@
         break;
       case 'diary':
         renderDiary();
+        break;
+      case 'pushes':
+        renderPushHistory(route);
         break;
       case 'notfound':
         renderNotFound();
@@ -3547,16 +3804,41 @@
       return;
     }
 
+    var pushHistoryLearn = event.target.closest('[data-action="push-history-learn"]');
+    if (pushHistoryLearn) {
+      event.preventDefault();
+      var historyItemKey = pushHistoryLearn.getAttribute('data-push-item');
+      var historyUrl = pushHistoryLearn.getAttribute('data-push-url');
+      if (!historyItemKey || !historyUrl) return;
+      markPushResultLearned(historyItemKey, historyUrl);
+      if (state.route.name === 'pushes') {
+        renderPushHistory(state.route);
+      }
+      showToast('已标记为「已学完」');
+      return;
+    }
+
     var pushReset = event.target.closest('[data-action="push-reset"]');
     if (pushReset) {
       event.preventDefault();
       if (state.route.name !== 'section') return;
       var resetDomain = state.route.domain;
       var resetSection = state.route.section;
+      var clearedKeys = new Set();
       sectionItemList(resetDomain, resetSection).forEach(function (item) {
         pushLearned.delete(item.key);
+        clearedKeys.add(item.key);
       });
       savePushLearned();
+      var historyChanged = false;
+      pushHistory.forEach(function (entry) {
+        if (clearedKeys.has(entry.itemKey) && entry.learnedAt) {
+          entry.learnedAt = null;
+          historyChanged = true;
+        }
+      });
+      if (historyChanged) savePushHistory();
+      updatePushHistoryCountUI();
       startSectionPush(resetDomain, resetSection, null);
       showToast('本模块的网络推送已重新开始');
       return;
@@ -3721,6 +4003,7 @@
     }
 
     buildSidebar();
+    updatePushHistoryCountUI();
     updateThemeButton();
     updateCheckinButton();
     bindEvents();
