@@ -6,7 +6,6 @@
   'use strict';
 
   var DATA = Array.isArray(window.SKILL_DOMAINS) ? window.SKILL_DOMAINS : [];
-  var RECOMMENDATIONS = window.SKILL_RECOMMENDATIONS && typeof window.SKILL_RECOMMENDATIONS === 'object' ? window.SKILL_RECOMMENDATIONS : {};
   var MARKS = { computer: 'CS', mechanical: 'ME' };
   var STATUS_KEY = 'skills-status-v1';
   var LEGACY_MASTERY_KEY = 'skills-mastery-v1';
@@ -89,6 +88,15 @@
   var sectionItemCache = new Map();
   var pushState = null;
   var pushRequestSeq = 0;
+  var pushServerUnavailable = false;
+  var pushJsonpSeq = 0;
+  var PUSH_RSS2JSON_ENDPOINT = 'https://api.rss2json.com/v1/api.json?rss_url=';
+  var PUSH_ALLORIGINS_ENDPOINT = 'https://api.allorigins.win/raw?url=';
+  var PUSH_BAIKE_ENDPOINT = 'https://baike.baidu.com/api/openapi/BaikeLemmaCardApi?scope=103&format=json&appid=379020&bk_length=600&bk_key=';
+  var PUSH_BLOCKED_HOSTS = [
+    'bing.com', 'microsoft.com', 'youtube.com', 'youtu.be', 'bilibili.com', 'b23.tv',
+    'v.qq.com', 'youku.com', 'iqiyi.com', 'ixigua.com', 'douyin.com', 'tiktok.com'
+  ];
   var checkins = loadCheckins();
   var diaryNotes = [];
   var diaryLoaded = false;
@@ -2436,46 +2444,6 @@
     return /^https?:\/\//i.test(url) ? url : '';
   }
 
-  function recommendationsForSection(domain, section) {
-    var list = RECOMMENDATIONS[moduleKey(domain.id, section.id)];
-    if (!Array.isArray(list)) return [];
-    return list.filter(function (rec) {
-      return rec && typeof rec === 'object' && safeExternalUrl(rec.url);
-    });
-  }
-
-  function webPickMarkup(rec) {
-    var url = safeExternalUrl(rec.url);
-    if (!url) return '';
-    var topic = rec.topic ? '<span class="web-pick-topic">' + escapeHtml(rec.topic) + '</span>' : '';
-    var kind = rec.kind ? '<span class="web-pick-kind">' + escapeHtml(rec.kind) + '</span>' : '';
-    return '<a class="web-pick" href="' + escapeAttr(url) + '" target="_blank" rel="noopener noreferrer">' +
-      '<span class="web-pick-top">' + topic + kind + '</span>' +
-      '<span class="web-pick-title">' + escapeHtml(rec.title || url) + '</span>' +
-      '<span class="web-pick-preview">' + escapeHtml(rec.preview || '') + '</span>' +
-      '<span class="web-pick-foot">' +
-        '<span class="web-pick-source">' + escapeHtml(rec.source || '网络资料') + '</span>' +
-        '<span class="web-pick-more">阅读全文' + ICON.external + '</span>' +
-      '</span>' +
-    '</a>';
-  }
-
-  function webPicksMarkup(domain, section) {
-    var picks = recommendationsForSection(domain, section);
-    if (!picks.length) return '';
-    var searchUrl = 'https://cn.bing.com/search?q=' + encodeURIComponent(section.title + ' 教程 讲解');
-    return '<section class="web-picks" aria-labelledby="web-picks-title">' +
-      '<div class="web-picks-head">' +
-        '<div class="web-picks-heading">' +
-          '<span class="web-picks-icon" aria-hidden="true">' + ICON.search + '</span>' +
-          '<h2 id="web-picks-title">延伸阅读</h2>' +
-        '</div>' +
-        '<a class="web-picks-search" href="' + escapeAttr(searchUrl) + '" target="_blank" rel="noopener noreferrer" aria-label="在网络上搜索更多' + escapeAttr(section.title) + '相关讲解">全网搜索' + ICON.external + '</a>' +
-      '</div>' +
-      '<div class="web-picks-grid">' + picks.map(webPickMarkup).join('') + '</div>' +
-    '</section>';
-  }
-
   function loadPushLearned() {
     var map = new Map();
     try {
@@ -2658,6 +2626,7 @@
     var seen = new Set();
     return (results || []).filter(function (rec) {
       if (!rec || typeof rec.url !== 'string' || !/^https?:\/\//i.test(rec.url)) return false;
+      if (isBlockedPushUrl(rec.url)) return false;
       if (learned && learned.has(rec.url)) return false;
       if (seen.has(rec.url)) return false;
       seen.add(rec.url);
@@ -2809,31 +2778,289 @@
     '</section>';
   }
 
-  function fetchPushResults(item) {
-    var cacheKey = item.key + '|' + (item.group && item.group.title ? item.group.title : '');
-    if (pushCache.has(cacheKey)) return Promise.resolve(pushCache.get(cacheKey));
-    var apiBase = location.protocol === 'file:' ? 'http://localhost/skills/api/push.php' : 'api/push.php';
-    var url = apiBase + '?item=' + encodeURIComponent(item.name) +
-      '&group=' + encodeURIComponent(item.group && item.group.title ? item.group.title : '');
-    var options = { headers: { Accept: 'application/json' } };
+  function hasCjkText(value) {
+    return /[\u3400-\u9fff]/.test(String(value || ''));
+  }
+
+  function cleanSearchText(value, limit) {
+    var raw = String(value || '');
+    var text = raw;
+    if (/[&<>]/.test(raw)) {
+      try {
+        var doc = new DOMParser().parseFromString('<!doctype html><body>' + raw + '</body>', 'text/html');
+        text = doc.body ? (doc.body.textContent || '') : raw;
+      } catch (error) {
+        text = raw.replace(/<[^>]*>/g, ' ');
+      }
+    }
+    text = text.replace(/\s+/g, ' ').trim();
+    if (limit && text.length > limit) text = text.slice(0, limit).trim() + '…';
+    return text;
+  }
+
+  function pushSourceOfUrl(url) {
+    try {
+      return new URL(url).hostname.replace(/^www\./i, '');
+    } catch (error) {
+      return '网络资料';
+    }
+  }
+
+  function isBlockedPushUrl(url) {
+    try {
+      var host = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+      for (var i = 0; i < PUSH_BLOCKED_HOSTS.length; i += 1) {
+        var blocked = PUSH_BLOCKED_HOSTS[i];
+        if (host === blocked || host.length > blocked.length && host.slice(-(blocked.length + 1)) === '.' + blocked) return true;
+      }
+      return false;
+    } catch (error) {
+      return true;
+    }
+  }
+
+  function normalizePushResults(list) {
+    var seen = new Set();
+    var results = [];
+    (list || []).forEach(function (rec) {
+      if (!rec || typeof rec !== 'object') return;
+      var url = safeExternalUrl(rec.url);
+      if (!url || isBlockedPushUrl(url)) return;
+      var title = cleanSearchText(rec.title || url, 180);
+      if (!title) return;
+      var key = url.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      results.push({
+        title: title,
+        url: url,
+        source: rec.source || pushSourceOfUrl(url),
+        preview: cleanSearchText(rec.preview || '', 280) || title,
+        kind: rec.kind || '网页'
+      });
+    });
+    return results;
+  }
+
+  function fetchPushWithTimeout(url, options, timeoutMs) {
+    var requestOptions = { headers: options && options.headers ? options.headers : {} };
     var timer = null;
     if (typeof AbortController !== 'undefined') {
       var controller = new AbortController();
-      options.signal = controller.signal;
-      timer = window.setTimeout(function () { controller.abort(); }, 15000);
+      requestOptions.signal = controller.signal;
+      timer = window.setTimeout(function () { controller.abort(); }, timeoutMs);
     }
-    return fetch(url, options).then(function (response) {
+    return fetch(url, requestOptions).finally(function () {
+      if (timer) window.clearTimeout(timer);
+    });
+  }
+
+  function prefersClientPush() {
+    var host = String(location.hostname || '');
+    return /(^|\.)github\.io$/i.test(host) || /(^|\.)github\.pages\.dev$/i.test(host);
+  }
+
+  function pushSearchQuery(item) {
+    var name = item && item.name ? item.name : '';
+    var group = item && item.group && item.group.title ? item.group.title : '';
+    var cjk = hasCjkText(name);
+    return {
+      hasCjk: cjk,
+      group: group,
+      query: !cjk && group ? name + ' ' + group : name
+    };
+  }
+
+  function fetchPushServer(item) {
+    var apiBase = location.protocol === 'file:' ? 'http://localhost/skills/api/push.php' : 'api/push.php';
+    var url = apiBase + '?item=' + encodeURIComponent(item.name) +
+      '&group=' + encodeURIComponent(item.group && item.group.title ? item.group.title : '');
+    return fetchPushWithTimeout(url, { headers: { Accept: 'application/json' } }, 15000).then(function (response) {
       if (!response.ok) throw new Error('检索请求失败：HTTP ' + response.status);
       return response.json();
     }).then(function (data) {
       if (!data || data.ok !== true || !Array.isArray(data.items)) throw new Error('检索结果无效');
-      var results = data.items.filter(function (rec) {
-        return rec && typeof rec.url === 'string' && /^https?:\/\//i.test(rec.url);
+      return normalizePushResults(data.items);
+    });
+  }
+
+  function fetchPushRssVariant(bingUrl) {
+    var url = PUSH_RSS2JSON_ENDPOINT + encodeURIComponent(bingUrl);
+    return fetchPushWithTimeout(url, { headers: { Accept: 'application/json' } }, 12000).then(function (response) {
+      if (!response.ok) throw new Error('RSS 请求失败：HTTP ' + response.status);
+      return response.json();
+    }).then(function (data) {
+      if (!data || data.status !== 'ok' || !Array.isArray(data.items)) throw new Error('RSS 结果无效');
+      return normalizePushResults(data.items.map(function (entry) {
+        return {
+          title: entry.title,
+          url: entry.link,
+          preview: entry.description,
+          kind: '网页'
+        };
+      }));
+    });
+  }
+
+  function fetchPushRss(query) {
+    var variants = [
+      'https://cn.bing.com/search?format=rss&q=' + encodeURIComponent(query) + '&setmkt=zh-CN&setlang=zh-Hans',
+      'https://cn.bing.com/search?format=rss&q=' + encodeURIComponent(query) + '&setlang=zh-Hans&cc=CN',
+      'https://www.bing.com/search?format=rss&q=' + encodeURIComponent(query)
+    ];
+    var chain = Promise.resolve([]);
+    variants.forEach(function (bingUrl) {
+      chain = chain.then(function (results) {
+        if (results.length) return results;
+        return fetchPushRssVariant(bingUrl).catch(function () { return []; });
       });
-      pushCache.set(cacheKey, results);
-      return results;
-    }).finally(function () {
-      if (timer) window.clearTimeout(timer);
+    });
+    return chain;
+  }
+
+  function fetchPushBingHtml(query) {
+    var bingUrl = 'https://cn.bing.com/search?q=' + encodeURIComponent(query) + '&setlang=zh-Hans&cc=CN';
+    var url = PUSH_ALLORIGINS_ENDPOINT + encodeURIComponent(bingUrl);
+    return fetchPushWithTimeout(url, { headers: { Accept: 'text/html' } }, 9000).then(function (response) {
+      if (!response.ok) throw new Error('Bing HTML 请求失败：HTTP ' + response.status);
+      return response.text();
+    }).then(function (html) {
+      var doc = new DOMParser().parseFromString(html, 'text/html');
+      var nodes = doc.querySelectorAll('li.b_algo');
+      var list = [];
+      for (var i = 0; i < nodes.length && list.length < 10; i += 1) {
+        var node = nodes[i];
+        var link = node.querySelector('h2 a');
+        if (!link) continue;
+        var href = String(link.getAttribute('href') || '').trim();
+        if (!/^https?:\/\//i.test(href)) continue;
+        var caption = node.querySelector('.b_caption p') || node.querySelector('p');
+        list.push({
+          title: link.textContent,
+          url: href,
+          preview: caption ? caption.textContent : '',
+          kind: '网页'
+        });
+      }
+      return normalizePushResults(list);
+    });
+  }
+
+  function fetchPushBaike(keyword) {
+    var term = String(keyword || '').trim();
+    if (!term) return Promise.resolve([]);
+    return new Promise(function (resolve) {
+      var callbackName = '__skillsBaikeCb' + (++pushJsonpSeq) + '_' + Math.random().toString(36).slice(2, 8);
+      var script = document.createElement('script');
+      var settled = false;
+      var timer = window.setTimeout(function () {
+        cleanup();
+        resolve([]);
+      }, 9000);
+
+      function cleanup() {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        try { delete window[callbackName]; } catch (error) { window[callbackName] = undefined; }
+        if (script.parentNode) script.parentNode.removeChild(script);
+      }
+
+      window[callbackName] = function (data) {
+        cleanup();
+        if (!data || !data.title) {
+          resolve([]);
+          return;
+        }
+        var url = safeExternalUrl(data.url || data.wapUrl || ('https://baike.baidu.com/item/' + encodeURIComponent(data.title)));
+        if (!url || isBlockedPushUrl(url)) {
+          resolve([]);
+          return;
+        }
+        var title = cleanSearchText(data.title, 180);
+        if (!title) {
+          resolve([]);
+          return;
+        }
+        resolve([{
+          title: title,
+          url: url,
+          source: '百度百科',
+          preview: cleanSearchText(data.abstract || data.desc || '', 300) || '百度百科词条',
+          kind: '百科'
+        }]);
+      };
+
+      script.async = true;
+      script.onerror = function () {
+        cleanup();
+        resolve([]);
+      };
+      script.src = PUSH_BAIKE_ENDPOINT + encodeURIComponent(term) + '&callback=' + encodeURIComponent(callbackName);
+      document.head.appendChild(script);
+    });
+  }
+
+  function fetchPushClient(item) {
+    var info = pushSearchQuery(item);
+    if (info.hasCjk) {
+      var terms = [item.name];
+      if (info.group && info.group !== item.name && hasCjkText(info.group)) terms.push(info.group);
+      return Promise.all(terms.map(fetchPushBaike)).then(function (groups) {
+        var merged = [];
+        groups.forEach(function (list) { merged = merged.concat(list); });
+        merged = normalizePushResults(merged);
+        if (merged.length) return merged;
+        return fetchPushBingHtml(info.query).catch(function () { return []; }).then(function (htmlResults) {
+          if (htmlResults.length) return htmlResults;
+          return fetchPushRss(info.query).catch(function () { return []; });
+        });
+      });
+    }
+    return fetchPushRss(info.query).then(function (results) {
+      if (results.length || info.query === item.name) return results;
+      return fetchPushRss(item.name).catch(function () { return []; });
+    }).catch(function () { return []; }).then(function (results) {
+      if (results.length >= 3) return results;
+      return fetchPushBingHtml(info.query).catch(function () { return []; }).then(function (htmlResults) {
+        var merged = normalizePushResults(results.concat(htmlResults));
+        if (merged.length >= 3) return merged;
+        return fetchPushBaike(item.name).catch(function () { return []; }).then(function (baikeResults) {
+          return normalizePushResults(merged.concat(baikeResults));
+        });
+      });
+    });
+  }
+
+  function webPicksErrorMarkup(domain, section, target, message, mode) {
+    return '<section class="web-picks web-picks-live web-picks-empty-state" aria-labelledby="web-picks-title">' +
+      webPicksLiveHeaderMarkup(domain, section, target, true, mode) +
+      '<div class="web-picks-empty">' +
+        '<p>' + escapeHtml(message) + '</p>' +
+        '<button type="button" class="btn btn-small" data-action="push-retry">重新检索</button>' +
+      '</div>' +
+    '</section>';
+  }
+
+  function fetchPushResults(item) {
+    var cacheKey = item.key + '|' + (item.group && item.group.title ? item.group.title : '');
+    if (pushCache.has(cacheKey)) return Promise.resolve(pushCache.get(cacheKey));
+    var load;
+    if (prefersClientPush() || pushServerUnavailable) {
+      load = fetchPushClient(item);
+    } else {
+      load = fetchPushServer(item).then(function (results) {
+        if (results.length) return results;
+        return fetchPushClient(item);
+      }).catch(function () {
+        pushServerUnavailable = true;
+        return fetchPushClient(item);
+      });
+    }
+    return load.then(function (results) {
+      var normalized = normalizePushResults(results);
+      if (normalized.length) pushCache.set(cacheKey, normalized);
+      return normalized;
     });
   }
 
@@ -2848,8 +3075,8 @@
           ? '这个模块暂时没有更多网络讲解了。'
           : '这个模块的在学条目暂时没有更多网络讲解了。';
         replaceWebPicksSection(domain, section, webPicksEmptyMarkup(domain, section, pushState.target, emptyMessage, pushState.mode));
-      } else {
-        replaceWebPicksSection(domain, section, webPicksMarkup(domain, section));
+      } else if (pushState.target) {
+        replaceWebPicksSection(domain, section, webPicksErrorMarkup(domain, section, pushState.target, '暂时没有检索到网络讲解，请稍后重试。', pushState.mode));
       }
       return;
     }
@@ -2872,7 +3099,7 @@
     }).catch(function () {
       if (!pushState || sequence !== pushRequestSeq || pushState.sequence !== sequence) return;
       if (!isCurrentSection(domain, section)) return;
-      replaceWebPicksSection(domain, section, webPicksMarkup(domain, section));
+      replaceWebPicksSection(domain, section, webPicksErrorMarkup(domain, section, target, '网络检索暂时失败，请稍后重试。', pushState.mode));
     });
   }
 
@@ -2882,7 +3109,7 @@
     if (!items.length) {
       pushRequestSeq += 1;
       pushState = null;
-      replaceWebPicksSection(domain, section, webPicksMarkup(domain, section));
+      replaceWebPicksSection(domain, section, '');
       return;
     }
     var candidates = excludeKey ? items.filter(function (item) { return item.key !== excludeKey; }) : items.slice();
@@ -2944,7 +3171,7 @@
       : null;
     var pushMarkup = pushTarget
       ? webPicksLoadingMarkup(domain, section, pushTarget, pushContext.mode)
-      : webPicksMarkup(domain, section);
+      : '';
     var toc = section.groups.map(function (group, index) {
       return '<a class="toc-pill" href="#/' + domain.id + '/section/' + section.id + '?group=' + encodeURIComponent(group.id) + '">' +
         '<span class="num">' + pad2(index + 1) + '</span>' + escapeHtml(group.title) +
@@ -3815,6 +4042,14 @@
         renderPushHistory(state.route);
       }
       showToast('已标记为「已学完」');
+      return;
+    }
+
+    var pushRetry = event.target.closest('[data-action="push-retry"]');
+    if (pushRetry) {
+      event.preventDefault();
+      if (state.route.name !== 'section') return;
+      startSectionPush(state.route.domain, state.route.section, pushState && pushState.target ? pushState.target.key : null);
       return;
     }
 

@@ -977,11 +977,8 @@
   function refreshPlaylist() {
     if (!state.panelBuilt) return;
     var container = document.getElementById('musicPlaylist');
-    var meta = document.getElementById('musicPlaylistMeta');
-    if (!container || !meta) return;
+    if (!container) return;
     var items = state.queue.map(findTrack).filter(Boolean);
-    var mode = state.autoUpdate ? '自动更新' : '手动顺序';
-    meta.textContent = items.length ? mode + ' · ' + items.length + ' 首' : mode;
     if (!items.length) {
       container.innerHTML = '<p class="music-empty-line">' + (state.playlistIds.length ? '歌单正在更新…' : '歌单为空') + '</p>';
       return;
