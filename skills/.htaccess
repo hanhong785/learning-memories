@@ -1,5 +1,0 @@
-# Skills 硬技能体系 — 站点级 Apache 配置
-AddDefaultCharset UTF-8
-AddType text/plain .md
-AddCharset UTF-8 .md .html .css .js
-Options -Indexes
