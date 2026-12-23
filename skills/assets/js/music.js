@@ -1528,11 +1528,15 @@
     }
     return work.then(function () {
       if (!migrated) {
-        state.history = loadHistory();
         var playlist = loadPlaylistState();
         state.customTracks = playlist.customTracks;
         state.playlistIds = playlist.playlistIds;
         state.autoUpdate = playlist.autoUpdate;
+        var storedHistory = loadHistory();
+        state.history = storedHistory.filter(function (entry) {
+          return !!findTrack(entry.id);
+        });
+        if (state.history.length !== storedHistory.length) saveHistory();
       }
       state.queue = buildUpcomingQueue(null);
     });
