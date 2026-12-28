@@ -18,6 +18,7 @@
   var NOTE_MAX_FILE_SIZE = 50 * 1024 * 1024;
   var PLAN_KEY = 'skills-daily-plans-v1';
   var DIARY_LAYOUT_KEY = 'skills-diary-layout-v1';
+  var NX_SPLIT_MIGRATION_KEY = 'skills-nx-split-v1';
   var STATUS_LABELS = { todo: '未学习', learning: '在学中', done: '已学完' };
   var STATUS_ORDER = ['todo', 'learning', 'done'];
   var MAX_TITLE_RESULTS = 60;
@@ -302,6 +303,20 @@
       localStorage.setItem(STATUS_KEY, JSON.stringify(data));
     } catch (error) {
       /* 隐私模式或存储不可用时忽略 */
+    }
+  }
+
+  function migrateLegacyNxStatus() {
+    try {
+      if (localStorage.getItem(NX_SPLIT_MIGRATION_KEY)) return;
+      var legacy = statuses.get('nx');
+      if (legacy && !statuses.has('nx（ug）')) {
+        statuses.set('nx（ug）', legacy);
+        saveStatuses();
+      }
+      localStorage.setItem(NX_SPLIT_MIGRATION_KEY, '1');
+    } catch (error) {
+      /* ignore */
     }
   }
 
@@ -4790,6 +4805,7 @@
     Array.from(statuses.keys()).forEach(function (key) {
       if (!itemIndex.has(key)) statuses.delete(key);
     });
+    migrateLegacyNxStatus();
 
     try {
       if (!localStorage.getItem(STATUS_KEY)) {

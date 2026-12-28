@@ -90,7 +90,8 @@ cd /d "D:\01_Applications\03_Development\XAMPP 8.3.37\Program\htdocs\skills"
 
 - 网站主体为静态页面；按条目联网推送优先通过 `api/push.php` 检索必应网页结果，中文条目在结果不足时补充百度百科词条。GitHub Pages 等不能运行 PHP 的环境会自动改用浏览器端必应 RSS / Bing 页面代理 / 百度百科 JSONP 检索，因此手机端也能显示推送；两种情况都需要网络连接。
 - 搜索、跨领域定位、三态学习状态、学习日记和打卡记录都在浏览器本地完成；清理浏览器站点数据会同时清除这些记录。
-- 本地存储键：`skills-status-v1`（学习状态）、`skills-checkin-v1`（打卡日期）、`skills-theme`（主题）、`skills-push-learned-v1`（已学完的网络推送）、`skills-push-history-v1`（推送历史记录）、`skills-daily-plans-v1`（日计划）、`skills-diary-layout-v1`（日记两栏的收起状态和当前日计划日期）、`skills-music-enabled`（音乐开关）、`skills-music-playlist-v1`（音乐歌单与本地曲库信息）、`skills-music-history-v1`（音乐播放历史）、`skills-music-storage-version`（音乐数据版本）。
+- 本地存储键：`skills-status-v1`（学习状态）、`skills-checkin-v1`（打卡日期）、`skills-theme`（主题）、`skills-push-learned-v1`（已学完的网络推送）、`skills-push-history-v1`（推送历史记录）、`skills-daily-plans-v1`（日计划）、`skills-diary-layout-v1`（日记两栏的收起状态和当前日计划日期）、`skills-nx-split-v1`（NX/Nx 拆分的一次性状态迁移标记）、`skills-music-enabled`（音乐开关）、`skills-music-playlist-v1`（音乐歌单与本地曲库信息）、`skills-music-history-v1`（音乐播放历史）、`skills-music-storage-version`（音乐数据版本）。
+- 机械领域中的 CAD 软件 NX 显示为 `NX（UG）`，与计算机领域里的构建工具 `Nx` 是两条独立条目；详情位置和学习状态不会互相合并。旧版中两者共用的 `nx` 状态会在首次打开新版时同时保留到 `NX（UG）`，之后可以分别修改。
 - 本地音乐音频文件保存在浏览器的 IndexedDB 数据库 `skills-music-db`（对象仓库 `files`）；只保存在当前浏览器，不会自动同步到其他浏览器或设备，也不包含在“备份学习数据”的导出文件中。备份里的歌单/历史信息在换浏览器后不包含音频文件本体，需要重新添加音乐文件。
 - 学习记录按浏览器和访问来源分别保存：`file://` 打开的页面与 `http://localhost/skills/` 使用两套 localStorage / IndexedDB，互不共享；要沿用旧记录，请继续用原来的浏览器和原来的打开方式，也可以通过页脚“备份学习数据”导出后在另一处“恢复备份”迁移。
 - 学习记录不存放在 Apache 或 PHP 中：关闭 Apache 不会删除浏览器里的学习状态、打卡和日记，重新启动 Apache 后仍可继续使用。
