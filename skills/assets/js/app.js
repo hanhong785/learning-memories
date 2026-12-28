@@ -16,6 +16,8 @@
   var PUSH_HISTORY_LIMIT = 500;
   var NOTE_DB_NAME = 'skills-diary-db';
   var NOTE_MAX_FILE_SIZE = 50 * 1024 * 1024;
+  var PLAN_KEY = 'skills-daily-plans-v1';
+  var DIARY_LAYOUT_KEY = 'skills-diary-layout-v1';
   var STATUS_LABELS = { todo: '未学习', learning: '在学中', done: '已学完' };
   var STATUS_ORDER = ['todo', 'learning', 'done'];
   var MAX_TITLE_RESULTS = 60;
@@ -73,7 +75,9 @@
     drawerKey: null,
     toastTimer: null,
     diaryFilters: { date: '', module: 'all', group: '' },
-    noteLastFocused: null
+    noteLastFocused: null,
+    planDate: dateKey(new Date()),
+    planEditingId: null
   };
 
   var searchTimer = null;
@@ -98,6 +102,10 @@
     'v.qq.com', 'youku.com', 'iqiyi.com', 'ixigua.com', 'douyin.com', 'tiktok.com'
   ];
   var checkins = loadCheckins();
+  var dailyPlans = loadDailyPlans();
+  var diaryLayout = loadDiaryLayout();
+  var midnightPlanTimer = null;
+  var lastPlanDayKey = dateKey(new Date());
   var diaryNotes = [];
   var diaryLoaded = false;
   var diaryLoadError = null;
@@ -525,6 +533,53 @@
     ui.checkinBtn.setAttribute('title', label);
   }
 
+  function reconcilePlanCheckins() {
+    var todayKey = dateKey(new Date());
+    var changed = false;
+    Object.keys(dailyPlans).forEach(function (date) {
+      var entry = dailyPlans[date];
+      if (!entry || !Array.isArray(entry.blocks) || !entry.blocks.length) return;
+      if (date > todayKey) return;
+      var complete = entry.blocks.every(function (block) { return block.done === true; });
+      var index = checkins.indexOf(date);
+      if (complete) {
+        if (index === -1) {
+          checkins.push(date);
+          changed = true;
+        }
+      } else if (date < todayKey && index !== -1) {
+        checkins.splice(index, 1);
+        changed = true;
+      }
+    });
+    if (changed) {
+      checkins.sort();
+      saveCheckins();
+      updateCheckinButton();
+      if (ui.checkinModal && ui.checkinModal.classList.contains('is-open')) renderCheckinModal();
+    }
+    return changed;
+  }
+
+  function handlePlanDayBoundary() {
+    var todayKey = dateKey(new Date());
+    lastPlanDayKey = todayKey;
+    reconcilePlanCheckins();
+    updateCheckinButton();
+    if (ui.checkinModal && ui.checkinModal.classList.contains('is-open')) renderCheckinModal();
+    if (state.route.name === 'diary') renderDiary();
+  }
+
+  function scheduleMidnightPlanReconcile() {
+    if (midnightPlanTimer) window.clearTimeout(midnightPlanTimer);
+    var now = new Date();
+    var next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 500);
+    midnightPlanTimer = window.setTimeout(function () {
+      handlePlanDayBoundary();
+      scheduleMidnightPlanReconcile();
+    }, Math.max(1000, next.getTime() - now.getTime()));
+  }
+
   function focusCheckinPanel() {
     if (!ui.checkinPanel) return;
     try {
@@ -582,6 +637,19 @@
     var today = new Date();
     var todayKey = dateKey(today);
     var checked = checkins.indexOf(todayKey) !== -1;
+    var todayPlanBlocks = planBlocksForDate(todayKey);
+    var todayHasPlan = todayPlanBlocks.length > 0;
+    var todayPlanComplete = todayHasPlan && todayPlanBlocks.every(function (block) { return block.done === true; });
+    var checkinHint = checked ? '今天已经完成打卡，明天继续保持。' : '点击按钮记录今天的学习；每天只记录一次。';
+    if (todayHasPlan) {
+      if (todayPlanComplete) {
+        checkinHint = checked ? '今日日计划已全部完成，已自动打卡。' : '今日日计划已全部完成；点击打卡即可记录今天。';
+      } else if (checked) {
+        checkinHint = '今日日计划尚未全部完成；今晚 00:00 会取消这次打卡。';
+      } else {
+        checkinHint = '今日日计划尚未全部完成；完成全部计划会自动打卡，未完成时今晚 00:00 不会保留打卡。';
+      }
+    }
     var streak = currentStreak();
     var total = checkins.length;
     var year = today.getFullYear();
@@ -632,7 +700,7 @@
         '<div class="checkin-stat"><strong>' + monthCount + '</strong><span>本月打卡（天）</span></div>' +
       '</div>' +
       '<button type="button" class="btn checkin-submit ' + (checked ? 'btn-done' : 'btn-primary') + '" data-checkin-action' + (checked ? ' disabled' : '') + '>' + (checked ? '✓ 今日已打卡' : '今日打卡') + '</button>' +
-      '<p class="checkin-hint">' + (checked ? '今天已经完成打卡，明天继续保持。' : '点击按钮记录今天的学习；每天只记录一次。') + '</p>' +
+      '<p class="checkin-hint">' + checkinHint + '</p>' +
       '<div class="checkin-calendar">' +
         '<div class="checkin-calendar-head"><span>' + year + '年' + (month + 1) + '月</span><span>本月已打卡 ' + monthCount + ' 天</span></div>' +
         '<div class="calendar-weekdays">' + weekdays + '</div>' +
@@ -652,6 +720,7 @@
     saveCheckins();
     updateCheckinButton();
     renderCheckinModal();
+    if (state.route.name === 'diary') renderDiary();
     focusCheckinPanel();
     showToast('打卡成功，已连续打卡 ' + currentStreak() + ' 天');
   }
@@ -666,6 +735,7 @@
     saveCheckins();
     updateCheckinButton();
     renderCheckinModal();
+    if (state.route.name === 'diary') renderDiary();
     focusCheckinPanel();
     showToast('打卡记录已清空');
   }
@@ -701,6 +771,122 @@
     var date = parseDateStrict(value);
     if (!date) return String(value || '');
     return date.getFullYear() + '年' + (date.getMonth() + 1) + '月' + date.getDate() + '日';
+  }
+
+  function validPlanClock(value) {
+    return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+  }
+
+  function loadDailyPlans() {
+    try {
+      var raw = localStorage.getItem(PLAN_KEY);
+      if (!raw) return {};
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      var clean = {};
+      Object.keys(parsed).forEach(function (date) {
+        if (!parseDateStrict(date)) return;
+        var entry = parsed[date];
+        if (!entry || !Array.isArray(entry.blocks)) return;
+        var blocks = [];
+        entry.blocks.forEach(function (block) {
+          if (!block || typeof block.id !== 'string' || !block.id) return;
+          var title = typeof block.title === 'string' ? block.title.trim() : '';
+          if (!title) return;
+          blocks.push({
+            id: block.id,
+            title: title,
+            start: validPlanClock(block.start) ? block.start : '',
+            end: validPlanClock(block.end) ? block.end : '',
+            done: block.done === true,
+            createdAt: Number(block.createdAt) || 0
+          });
+        });
+        if (!blocks.length) return;
+        sortPlanBlocks(blocks);
+        clean[date] = {
+          blocks: blocks,
+          updatedAt: Number(entry.updatedAt) || 0
+        };
+      });
+      return clean;
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function saveDailyPlans() {
+    try {
+      localStorage.setItem(PLAN_KEY, JSON.stringify(dailyPlans));
+    } catch (error) {
+      /* ignore */
+    }
+  }
+
+  function loadDiaryLayout() {
+    var fallback = { notesCollapsed: false, planCollapsed: false, planDate: '' };
+    try {
+      var raw = localStorage.getItem(DIARY_LAYOUT_KEY);
+      if (!raw) return fallback;
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return fallback;
+      return {
+        notesCollapsed: parsed.notesCollapsed === true,
+        planCollapsed: parsed.planCollapsed === true,
+        planDate: parseDateStrict(parsed.planDate) ? parsed.planDate : ''
+      };
+    } catch (error) {
+      return fallback;
+    }
+  }
+
+  function saveDiaryLayout() {
+    try {
+      localStorage.setItem(DIARY_LAYOUT_KEY, JSON.stringify({
+        notesCollapsed: diaryLayout.notesCollapsed === true,
+        planCollapsed: diaryLayout.planCollapsed === true,
+        planDate: parseDateStrict(state.planDate) ? state.planDate : dateKey(new Date())
+      }));
+    } catch (error) {
+      /* ignore */
+    }
+  }
+
+  function sortPlanBlocks(blocks) {
+    blocks.sort(function (a, b) {
+      var aStart = validPlanClock(a.start) ? a.start : '99:99';
+      var bStart = validPlanClock(b.start) ? b.start : '99:99';
+      if (aStart !== bStart) return aStart < bStart ? -1 : 1;
+      var aEnd = validPlanClock(a.end) ? a.end : '99:99';
+      var bEnd = validPlanClock(b.end) ? b.end : '99:99';
+      if (aEnd !== bEnd) return aEnd < bEnd ? -1 : 1;
+      return (a.createdAt || 0) - (b.createdAt || 0);
+    });
+    return blocks;
+  }
+
+  function planBlocksForDate(date) {
+    var entry = dailyPlans[date];
+    return entry && Array.isArray(entry.blocks) ? sortPlanBlocks(entry.blocks.slice()) : [];
+  }
+
+  function hasDailyPlan(date) {
+    var entry = dailyPlans[date];
+    return Boolean(entry && Array.isArray(entry.blocks) && entry.blocks.length);
+  }
+
+  function isDailyPlanComplete(date) {
+    var entry = dailyPlans[date];
+    return Boolean(entry && Array.isArray(entry.blocks) && entry.blocks.length && entry.blocks.every(function (block) {
+      return block.done === true;
+    }));
+  }
+
+  function planTimeLabel(block) {
+    if (validPlanClock(block.start) && validPlanClock(block.end)) return block.start + '–' + block.end;
+    if (validPlanClock(block.start)) return block.start + ' 开始';
+    if (validPlanClock(block.end)) return block.end + ' 截止';
+    return '未设时间';
   }
 
   function diaryWeekday(value) {
@@ -1244,14 +1430,20 @@
     '</div>';
   }
 
-  function diaryNoteMarkup(note) {
+  function diaryNoteMarkup(note, options) {
     var domain = domainsById.get(note.domainId);
     var created = note.createdAt ? formatClock(note.createdAt) : '';
-    return '<article class="diary-note' + (domain ? ' domain-' + domain.id : '') + '" data-note-id="' + escapeAttr(note.id) + '">' +
+    var showDate = Boolean(options && options.showDate);
+    var dateLabel = showDate
+      ? '<span class="diary-note-date">' + escapeHtml(formatDiaryDate(note.date)) + (diaryWeekday(note.date) ? ' · ' + escapeHtml(diaryWeekday(note.date)) : '') + '</span>'
+      : '';
+    return '<article class="diary-note' + (domain ? ' domain-' + domain.id : '') + (note.pinned ? ' is-pinned' : '') + '" data-note-id="' + escapeAttr(note.id) + '">' +
       '<div class="diary-note-head">' +
         diaryNoteModuleMarkup(note) +
         '<div class="diary-note-meta">' +
+          dateLabel +
           (created ? '<span class="diary-note-time">' + created + '</span>' : '') +
+          '<button type="button" class="link-btn diary-pin-btn" data-toggle-pin="' + escapeAttr(note.id) + '">' + (note.pinned ? '取消置顶' : '置顶') + '</button>' +
           '<button type="button" class="link-btn" data-edit-note="' + escapeAttr(note.id) + '">编辑</button>' +
           '<button type="button" class="link-btn" data-delete-note="' + escapeAttr(note.id) + '">删除</button>' +
         '</div>' +
@@ -1275,8 +1467,22 @@
           '<button type="button" class="btn btn-small" data-new-note-date="' + escapeAttr(date) + '">＋ 写笔记</button>' +
         '</div>' +
       '</header>' +
-      '<div class="diary-day-notes">' + notes.map(diaryNoteMarkup).join('') + '</div>' +
+      '<div class="diary-day-notes">' + notes.map(function (note) { return diaryNoteMarkup(note); }).join('') + '</div>' +
     '</section>';
+  }
+
+  function diaryPanelHeadMarkup(panel, title, icon, summary, collapsed, bodyId) {
+    var label = (collapsed ? '展开' : '收起') + title;
+    return '<header class="diary-panel-head">' +
+      '<div class="diary-panel-title">' +
+        '<span class="diary-panel-icon" aria-hidden="true">' + icon + '</span>' +
+        '<div class="diary-panel-title-copy">' +
+          '<h2>' + escapeHtml(title) + '</h2>' +
+          (summary ? '<span class="diary-panel-summary">' + escapeHtml(summary) + '</span>' : '') +
+        '</div>' +
+      '</div>' +
+      '<button type="button" class="diary-collapse-btn" data-action="toggle-diary-panel" data-panel="' + escapeAttr(panel) + '" aria-controls="' + escapeAttr(bodyId) + '" aria-expanded="' + (collapsed ? 'false' : 'true') + '" aria-label="' + escapeAttr(label) + '">' + (collapsed ? '展开' : '收起') + '</button>' +
+    '</header>';
   }
 
   function diaryEmptyMarkup(mode) {
@@ -1300,6 +1506,84 @@
         '<button type="button" class="btn btn-primary" data-action="new-note">写下第一笔</button>' +
       '</div>' +
     '</div>';
+  }
+
+  function planStatusText(date) {
+    if (!hasDailyPlan(date)) return '未设置计划';
+    var complete = isDailyPlanComplete(date);
+    var today = dateKey(new Date());
+    var checked = checkins.indexOf(date) !== -1;
+    if (date < today) {
+      if (complete) return checked ? '全部完成 · 已自动打卡' : '全部完成 · 未打卡';
+      return checked ? '未完成 · 待取消打卡' : '未完成 · 当日打卡已取消';
+    }
+    if (date === today) {
+      if (complete) return checked ? '全部完成 · 已自动打卡' : '全部完成 · 未打卡';
+      return checked ? '未完成 · 今晚 00:00 取消打卡' : '进行中 · 全部完成自动打卡';
+    }
+    return complete ? '已全部完成' : '待完成';
+  }
+
+  function planPanelBodyMarkup() {
+    var date = parseDateStrict(state.planDate) ? state.planDate : dateKey(new Date());
+    state.planDate = date;
+    var blocks = planBlocksForDate(date);
+    var doneCount = blocks.filter(function (block) { return block.done === true; }).length;
+    var complete = Boolean(blocks.length && doneCount === blocks.length);
+    var editingBlock = state.planEditingId ? blocks.find(function (block) { return block.id === state.planEditingId; }) : null;
+    if (!editingBlock) state.planEditingId = null;
+    var statusText = planStatusText(date);
+    var statusClass = complete ? ' is-complete' : (blocks.length ? ' is-incomplete' : '');
+    var weekday = diaryWeekday(date);
+    var editing = Boolean(editingBlock);
+
+    var formMarkup =
+      '<form class="plan-form" data-plan-form autocomplete="off">' +
+        '<div class="plan-form-head">' +
+          '<h3>' + (editing ? '编辑计划' : '添加计划') + '</h3>' +
+          (editing ? '<button type="button" class="link-btn" data-action="cancel-plan-edit">取消</button>' : '') +
+        '</div>' +
+        '<div class="plan-form-times">' +
+          '<label class="plan-field"><span>开始</span><input type="time" data-plan-field="start" value="' + escapeAttr(editing ? editingBlock.start : '') + '"></label>' +
+          '<span class="plan-time-sep" aria-hidden="true">至</span>' +
+          '<label class="plan-field"><span>结束</span><input type="time" data-plan-field="end" value="' + escapeAttr(editing ? editingBlock.end : '') + '"></label>' +
+        '</div>' +
+        '<label class="plan-field plan-title-field"><span>计划内容</span><input type="text" data-plan-field="title" maxlength="120" placeholder="例如：复习第三章、完成习题" value="' + escapeAttr(editing ? editingBlock.title : '') + '"></label>' +
+        '<div class="plan-form-actions">' +
+          '<button type="submit" class="btn btn-small btn-primary">' + (editing ? '保存修改' : '＋ 添加计划') + '</button>' +
+        '</div>' +
+      '</form>';
+
+    var listMarkup = blocks.length
+      ? '<div class="plan-block-list">' + blocks.map(function (block) {
+          return '<div class="plan-block' + (block.done ? ' is-done' : '') + '">' +
+            '<label class="plan-block-check">' +
+              '<input type="checkbox" data-plan-toggle="' + escapeAttr(block.id) + '" aria-label="标记完成：' + escapeAttr(block.title) + '"' + (block.done ? ' checked' : '') + '>' +
+            '</label>' +
+            '<div class="plan-block-copy">' +
+              '<span class="plan-block-time">' + escapeHtml(planTimeLabel(block)) + '</span>' +
+              '<span class="plan-block-title">' + escapeHtml(block.title) + '</span>' +
+            '</div>' +
+            '<div class="plan-block-actions">' +
+              '<button type="button" class="link-btn" data-action="edit-plan-block" data-plan-id="' + escapeAttr(block.id) + '">编辑</button>' +
+              '<button type="button" class="link-btn" data-action="delete-plan-block" data-plan-id="' + escapeAttr(block.id) + '">删除</button>' +
+            '</div>' +
+          '</div>';
+        }).join('') + '</div>'
+      : '<div class="plan-empty">这一天还没有计划，添加第一块吧。</div>';
+
+    return '<div class="plan-date-row">' +
+        '<label class="plan-date-field"><span>日期</span><input type="date" id="diaryPlanDate" value="' + escapeAttr(date) + '"></label>' +
+        '<button type="button" class="btn btn-small" data-action="plan-today">今天</button>' +
+        '<span class="plan-date-weekday">' + escapeHtml(weekday) + '</span>' +
+      '</div>' +
+      '<div class="plan-summary">' +
+        '<span class="plan-progress">' + (blocks.length ? '<strong>' + doneCount + '</strong> / ' + blocks.length + ' 完成' : '暂无计划') + '</span>' +
+        '<span class="plan-status' + statusClass + '">' + escapeHtml(statusText) + '</span>' +
+      '</div>' +
+      formMarkup +
+      listMarkup +
+      '<p class="plan-rule">有日计划的日期，全部完成会自动打卡；未全部完成时，当晚 00:00 取消当日打卡。没有日计划仍按原来的方式。</p>';
   }
 
   function renderDiaryLoading() {
@@ -1355,16 +1639,33 @@
 
     var totalNotes = diaryNotes.length;
     var totalDays = new Set(diaryNotes.map(function (note) { return note.date; })).size;
+    var totalPlanDays = Object.keys(dailyPlans).filter(function (date) { return hasDailyPlan(date); }).length;
     var filteredNotes = getFilteredDiaryNotes();
-    var groups = groupDiaryNotesByDate(filteredNotes);
+    var pinnedNotes = filteredNotes.filter(function (note) { return note.pinned === true; });
+    var regularNotes = filteredNotes.filter(function (note) { return note.pinned !== true; });
+    var groups = groupDiaryNotesByDate(regularNotes);
     var filtersActive = Boolean(state.diaryFilters.date) || state.diaryFilters.module !== 'all' || Boolean(state.diaryFilters.group);
-    var content;
-    if (groups.length) {
-      content = groups.map(function (group) {
-        return diaryDayMarkup(group.date, group.notes);
-      }).join('');
+    var notesContent;
+    if (filteredNotes.length) {
+      notesContent = '';
+      if (pinnedNotes.length) {
+        notesContent += '<section class="diary-pinned-section">' +
+          '<div class="diary-pinned-head">' +
+            '<span class="diary-pinned-label">置顶</span>' +
+            '<span>' + pinnedNotes.length.toLocaleString('zh-CN') + ' 篇</span>' +
+          '</div>' +
+          '<div class="diary-pinned-list">' + pinnedNotes.map(function (note) {
+            return diaryNoteMarkup(note, { showDate: true });
+          }).join('') + '</div>' +
+        '</section>';
+      }
+      if (groups.length) {
+        notesContent += '<div class="diary-timeline">' + groups.map(function (group) {
+          return diaryDayMarkup(group.date, group.notes);
+        }).join('') + '</div>';
+      }
     } else {
-      content = diaryEmptyMarkup(totalNotes > 0 && filtersActive ? 'filtered' : 'empty');
+      notesContent = diaryEmptyMarkup(totalNotes > 0 && filtersActive ? 'filtered' : 'empty');
     }
 
     var moduleFilterDisabled = state.diaryFilters.module === 'all';
@@ -1377,6 +1678,29 @@
           '<span class="diary-toolbar-count">显示 <strong>' + filteredNotes.length.toLocaleString('zh-CN') + '</strong> / ' + totalNotes.toLocaleString('zh-CN') + ' 篇</span>' +
         '</div>'
       : '';
+
+    var planDate = parseDateStrict(state.planDate) ? state.planDate : dateKey(new Date());
+    var planBlocks = planBlocksForDate(planDate);
+    var planDoneCount = planBlocks.filter(function (block) { return block.done === true; }).length;
+    var planSummary = planBlocks.length ? planDoneCount + ' / ' + planBlocks.length + ' 完成' : '暂无计划';
+    var notesCollapsed = diaryLayout.notesCollapsed === true;
+    var planCollapsed = diaryLayout.planCollapsed === true;
+    var workspaceClass = 'diary-workspace' +
+      (notesCollapsed ? ' is-notes-collapsed' : '') +
+      (planCollapsed ? ' is-plan-collapsed' : '');
+    var notesPanel = '<section class="diary-panel diary-notes-panel' + (notesCollapsed ? ' is-collapsed' : '') + '" aria-label="日记栏">' +
+      diaryPanelHeadMarkup('notes', '日记', ICON.notebook, filteredNotes.length.toLocaleString('zh-CN') + ' 篇', notesCollapsed, 'diaryNotesBody') +
+      '<div class="diary-panel-body" id="diaryNotesBody"' + (notesCollapsed ? ' hidden' : '') + '>' +
+        toolbar +
+        notesContent +
+      '</div>' +
+    '</section>';
+    var planPanel = '<section class="diary-panel diary-plan-panel' + (planCollapsed ? ' is-collapsed' : '') + '" aria-label="日计划栏">' +
+      diaryPanelHeadMarkup('plan', '日计划', ICON.calendar, planSummary, planCollapsed, 'diaryPlanBody') +
+      '<div class="diary-panel-body" id="diaryPlanBody"' + (planCollapsed ? ' hidden' : '') + '>' +
+        planPanelBodyMarkup() +
+      '</div>' +
+    '</section>';
 
     ui.main.innerHTML =
       '<div class="view diary-view">' +
@@ -1392,12 +1716,15 @@
             '<div class="meta-row">' +
               '<span class="meta-chip"><strong>' + totalNotes.toLocaleString('zh-CN') + '</strong> 篇笔记</span>' +
               '<span class="meta-chip"><strong>' + totalDays.toLocaleString('zh-CN') + '</strong> 天有记录</span>' +
+              '<span class="meta-chip"><strong>' + totalPlanDays.toLocaleString('zh-CN') + '</strong> 天有计划</span>' +
             '</div>' +
           '</div>' +
           '<button type="button" class="btn btn-primary diary-new-note" data-action="new-note">＋ 写日记</button>' +
         '</header>' +
-        toolbar +
-        '<div class="diary-timeline' + (groups.length ? '' : ' is-empty') + '">' + content + '</div>' +
+        '<div class="' + workspaceClass + '">' +
+          notesPanel +
+          planPanel +
+        '</div>' +
         siteFooterMarkup() +
       '</div>';
 
@@ -1739,7 +2066,8 @@
         return { id: record.id, name: record.name, size: record.size, type: record.type };
       })),
       createdAt: editingNote ? editingNote.createdAt : Date.now(),
-      updatedAt: Date.now()
+      updatedAt: Date.now(),
+      pinned: editingNote ? editingNote.pinned === true : false
     };
 
     var saveButton = ui.noteModalPanel.querySelector('[data-note-save]');
@@ -1769,6 +2097,186 @@
       ui.noteModalPanel.dataset.saving = '';
       showToast('保存日记失败：' + (error && error.message ? error.message : '未知错误'));
     });
+  }
+
+  function toggleDiaryNotePin(id) {
+    var note = diaryNotes.find(function (item) { return item.id === id; });
+    if (!note) return;
+    var nextPinned = !note.pinned;
+    var updated = Object.assign({}, note, {
+      pinned: nextPinned,
+      updatedAt: Date.now()
+    });
+    idbSaveNote(updated, [], []).then(function () {
+      note.pinned = nextPinned;
+      note.updatedAt = updated.updatedAt;
+      sortDiaryNotes();
+      if (state.route.name === 'diary') renderDiary();
+      showToast(nextPinned ? '日记已置顶' : '已取消置顶');
+    }).catch(function (error) {
+      showToast('置顶失败：' + (error && error.message ? error.message : '未知错误'));
+    });
+  }
+
+  function currentPlanDate() {
+    var date = parseDateStrict(state.planDate) ? state.planDate : dateKey(new Date());
+    state.planDate = date;
+    return date;
+  }
+
+  function toggleDiaryPanel(panel) {
+    if (panel === 'notes') {
+      diaryLayout.notesCollapsed = !diaryLayout.notesCollapsed;
+    } else if (panel === 'plan') {
+      diaryLayout.planCollapsed = !diaryLayout.planCollapsed;
+    } else {
+      return;
+    }
+    saveDiaryLayout();
+    if (state.route.name === 'diary') renderDiary();
+  }
+
+  function setDiaryPlanDate(value) {
+    if (!parseDateStrict(value)) return;
+    state.planDate = value;
+    state.planEditingId = null;
+    saveDiaryLayout();
+    if (state.route.name === 'diary') renderDiary();
+  }
+
+  function beginPlanBlockEdit(id) {
+    var date = currentPlanDate();
+    var entry = dailyPlans[date];
+    if (!entry || !entry.blocks.some(function (block) { return block.id === id; })) return;
+    state.planEditingId = id;
+    if (state.route.name === 'diary') {
+      renderDiary();
+      window.requestAnimationFrame(function () {
+        var input = ui.main.querySelector('[data-plan-form] [data-plan-field="title"]');
+        if (input) {
+          input.focus();
+          input.select();
+        }
+      });
+    }
+  }
+
+  function cancelPlanBlockEdit() {
+    state.planEditingId = null;
+    if (state.route.name === 'diary') renderDiary();
+  }
+
+  function submitPlanForm(form) {
+    if (!form) return;
+    var date = currentPlanDate();
+    var titleInput = form.querySelector('[data-plan-field="title"]');
+    var startInput = form.querySelector('[data-plan-field="start"]');
+    var endInput = form.querySelector('[data-plan-field="end"]');
+    var title = titleInput ? titleInput.value.trim() : '';
+    var start = startInput ? startInput.value : '';
+    var end = endInput ? endInput.value : '';
+
+    if (!title) {
+      showToast('请填写日计划内容');
+      if (titleInput) titleInput.focus();
+      return;
+    }
+    if (start && !end) {
+      showToast('请同时填写结束时间，或都留空');
+      return;
+    }
+    if (!start && end) {
+      showToast('请同时填写开始时间，或都留空');
+      return;
+    }
+    if (start && end && end <= start) {
+      showToast('结束时间需要晚于开始时间');
+      return;
+    }
+
+    var entry = dailyPlans[date];
+    var editingId = state.planEditingId;
+    var editingBlock = null;
+    if (entry && editingId) {
+      editingBlock = entry.blocks.find(function (block) { return block.id === editingId; }) || null;
+    }
+
+    if (!entry) {
+      entry = { blocks: [], updatedAt: Date.now() };
+      dailyPlans[date] = entry;
+    }
+
+    if (editingBlock) {
+      editingBlock.title = title;
+      editingBlock.start = start;
+      editingBlock.end = end;
+    } else {
+      entry.blocks.push({
+        id: makeId('plan'),
+        title: title,
+        start: start,
+        end: end,
+        done: false,
+        createdAt: Date.now()
+      });
+    }
+
+    entry.updatedAt = Date.now();
+    sortPlanBlocks(entry.blocks);
+    state.planEditingId = null;
+    saveDailyPlans();
+    reconcilePlanCheckins();
+    if (state.route.name === 'diary') renderDiary();
+    showToast(editingBlock ? '日计划已更新' : '日计划已添加');
+  }
+
+  function togglePlanBlock(id) {
+    var date = currentPlanDate();
+    var entry = dailyPlans[date];
+    if (!entry) return;
+    var block = entry.blocks.find(function (item) { return item.id === id; });
+    if (!block) return;
+
+    var wasChecked = checkins.indexOf(date) !== -1;
+    block.done = !block.done;
+    entry.updatedAt = Date.now();
+    saveDailyPlans();
+    reconcilePlanCheckins();
+
+    var today = dateKey(new Date());
+    var complete = isDailyPlanComplete(date);
+    var nowChecked = checkins.indexOf(date) !== -1;
+    if (date <= today && complete && !wasChecked && nowChecked) {
+      showToast(date === today ? '日计划全部完成，已自动打卡' : '日计划全部完成，已自动补打卡');
+    } else if (date === today && !complete && wasChecked && nowChecked) {
+      showToast('今日计划尚未全部完成，今晚 00:00 将取消打卡');
+    } else if (date < today && wasChecked && !nowChecked) {
+      showToast('日计划未全部完成，已取消当日打卡');
+    }
+
+    if (state.route.name === 'diary') renderDiary();
+  }
+
+  function deletePlanBlock(id) {
+    var date = currentPlanDate();
+    var entry = dailyPlans[date];
+    if (!entry) return;
+    var block = entry.blocks.find(function (item) { return item.id === id; });
+    if (!block) return;
+    if (!window.confirm('确定删除这条日计划吗？')) return;
+
+    entry.blocks = entry.blocks.filter(function (item) { return item.id !== id; });
+    entry.updatedAt = Date.now();
+    if (!entry.blocks.length) {
+      delete dailyPlans[date];
+    } else {
+      sortPlanBlocks(entry.blocks);
+    }
+    if (state.planEditingId === id) state.planEditingId = null;
+    saveDailyPlans();
+    reconcilePlanCheckins();
+    if (state.route.name === 'diary') renderDiary();
+    showToast('日计划已删除');
   }
 
   function deleteDiaryNoteById(id) {
@@ -4107,6 +4615,42 @@
       resetStatuses();
       return;
     }
+    var togglePanel = event.target.closest('[data-action="toggle-diary-panel"]');
+    if (togglePanel) {
+      event.preventDefault();
+      toggleDiaryPanel(togglePanel.getAttribute('data-panel'));
+      return;
+    }
+    var pinNote = event.target.closest('[data-toggle-pin]');
+    if (pinNote) {
+      event.preventDefault();
+      toggleDiaryNotePin(pinNote.getAttribute('data-toggle-pin'));
+      return;
+    }
+    var planToday = event.target.closest('[data-action="plan-today"]');
+    if (planToday) {
+      event.preventDefault();
+      setDiaryPlanDate(dateKey(new Date()));
+      return;
+    }
+    var editPlanBlock = event.target.closest('[data-action="edit-plan-block"]');
+    if (editPlanBlock) {
+      event.preventDefault();
+      beginPlanBlockEdit(editPlanBlock.getAttribute('data-plan-id'));
+      return;
+    }
+    var deletePlanBlockButton = event.target.closest('[data-action="delete-plan-block"]');
+    if (deletePlanBlockButton) {
+      event.preventDefault();
+      deletePlanBlock(deletePlanBlockButton.getAttribute('data-plan-id'));
+      return;
+    }
+    var cancelPlanEdit = event.target.closest('[data-action="cancel-plan-edit"]');
+    if (cancelPlanEdit) {
+      event.preventDefault();
+      cancelPlanBlockEdit();
+      return;
+    }
     var newNote = event.target.closest('[data-action="new-note"]');
     if (newNote) {
       event.preventDefault();
@@ -4145,8 +4689,19 @@
     }
   }
 
+  function onMainSubmit(event) {
+    var form = event.target.closest('[data-plan-form]');
+    if (!form) return;
+    event.preventDefault();
+    submitPlanForm(form);
+  }
+
   function onMainChange(event) {
-    if (event.target && event.target.id === 'diaryFilterDate') {
+    if (event.target && event.target.id === 'diaryPlanDate') {
+      setDiaryPlanDate(event.target.value || '');
+    } else if (event.target && event.target.getAttribute && event.target.getAttribute('data-plan-toggle')) {
+      togglePlanBlock(event.target.getAttribute('data-plan-toggle'));
+    } else if (event.target && event.target.id === 'diaryFilterDate') {
       state.diaryFilters.date = event.target.value || '';
       if (state.route.name === 'diary') renderDiary();
     } else if (event.target && event.target.id === 'diaryFilterModule') {
@@ -4164,6 +4719,13 @@
     window.addEventListener('popstate', scheduleRoute);
     window.addEventListener('resize', function () {
       if (window.innerWidth > 980) closeMobileNav();
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) return;
+      if (dateKey(new Date()) !== lastPlanDayKey) {
+        handlePlanDayBoundary();
+        scheduleMidnightPlanReconcile();
+      }
     });
 
     ui.searchInput.addEventListener('compositionstart', function () { composing = true; });
@@ -4191,6 +4753,7 @@
 
     ui.main.addEventListener('click', onMainClick);
     ui.main.addEventListener('change', onMainChange);
+    ui.main.addEventListener('submit', onMainSubmit);
     if (ui.backupInput) ui.backupInput.addEventListener('change', onBackupFileSelected);
     ui.drawer.addEventListener('click', onDrawerClick);
     ui.drawer.addEventListener('keydown', trapDrawerFocus);
@@ -4237,11 +4800,14 @@
       /* ignore */
     }
 
+    if (parseDateStrict(diaryLayout.planDate)) state.planDate = diaryLayout.planDate;
     buildSidebar();
     updatePushHistoryCountUI();
     updateThemeButton();
+    reconcilePlanCheckins();
     updateCheckinButton();
     bindEvents();
+    scheduleMidnightPlanReconcile();
     handleRoute();
     updateProgressUI();
     ensureDiaryLoaded().catch(function () {});
