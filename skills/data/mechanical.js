@@ -1624,7 +1624,7 @@
               "items": [
                 "SolidWorks",
                 "CATIA",
-                "NX",
+                "NX（UG）",
                 "Creo",
                 "Inventor",
                 "Fusion 360",
@@ -3477,7 +3477,7 @@
           "items": [
             "SolidWorks",
             "CATIA",
-            "NX",
+            "NX（UG）",
             "Creo",
             "Inventor",
             "Fusion 360",

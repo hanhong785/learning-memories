@@ -6427,3 +6427,10 @@ body.music-open {
     padding-bottom: 0;
   }
 }
+
+@media (max-width: 980px) {
+  /* The drawer and scrim live inside .layout; remove its stacking context so they can cover the topbar. */
+  .layout {
+    z-index: auto;
+  }
+}
