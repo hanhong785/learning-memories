@@ -5912,9 +5912,9 @@ body.music-open {
 
 .diary-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(340px, 0.95fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
-  align-items: start;
+  align-items: stretch;
   margin-top: 22px;
 }
 
@@ -5931,6 +5931,8 @@ body.music-open {
 }
 
 .diary-panel {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--diary-line);
@@ -6011,11 +6013,26 @@ body.music-open {
 }
 
 .diary-panel-body {
+  flex: 1 1 auto;
   padding: 16px 16px 18px;
+}
+
+.diary-notes-panel .diary-panel-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.diary-notes-panel .diary-empty {
+  margin-top: auto;
+  margin-bottom: auto;
 }
 
 .diary-panel .diary-toolbar {
   margin-top: 0;
+}
+
+.diary-panel.is-collapsed {
+  align-self: start;
 }
 
 .diary-panel.is-collapsed .diary-panel-body {
