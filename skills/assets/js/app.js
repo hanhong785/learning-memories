@@ -1598,7 +1598,7 @@
       '</div>' +
       formMarkup +
       listMarkup +
-      '<p class="plan-rule">有日计划的日期，全部完成会自动打卡；未全部完成时，当晚 00:00 取消当日打卡。没有日计划仍按原来的方式。</p>';
+      '<p class="plan-rule">有日计划的日期，全部完成会自动打卡；未全部完成时，无法完成当日打卡。没有日计划仍按自主打卡的方式进行。</p>';
   }
 
   function renderDiaryLoading() {
