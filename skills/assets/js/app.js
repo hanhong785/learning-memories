@@ -1585,7 +1585,7 @@
             '</div>' +
           '</div>';
         }).join('') + '</div>'
-      : '<div class="plan-empty">这一天还没有计划，添加第一块吧。</div>';
+      : '<div class="plan-empty">这一天还没有计划，添加第一条吧。</div>';
 
     return '<div class="plan-date-row">' +
         '<label class="plan-date-field"><span>日期</span><input type="date" id="diaryPlanDate" value="' + escapeAttr(date) + '"></label>' +
