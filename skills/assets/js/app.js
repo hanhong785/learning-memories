@@ -157,6 +157,14 @@
     document.title = title;
   }
 
+  function notifyLearningDataChanged(key) {
+    try {
+      window.dispatchEvent(new CustomEvent('skills-data-changed', { detail: { key: key || '' } }));
+    } catch (error) {
+      /* 兼容不支持 CustomEvent 的旧浏览器 */
+    }
+  }
+
   function domainMark(domain) {
     return MARKS[domain.id] || 'SK';
   }
@@ -304,6 +312,7 @@
     } catch (error) {
       /* 隐私模式或存储不可用时忽略 */
     }
+    notifyLearningDataChanged(STATUS_KEY);
   }
 
   function migrateLegacyNxStatus() {
@@ -521,6 +530,7 @@
     } catch (error) {
       /* ignore */
     }
+    notifyLearningDataChanged(CHECKIN_KEY);
   }
 
   function hasCheckedToday() {
@@ -836,6 +846,7 @@
     } catch (error) {
       /* ignore */
     }
+    notifyLearningDataChanged(PLAN_KEY);
   }
 
   function loadDiaryLayout() {
@@ -865,6 +876,7 @@
     } catch (error) {
       /* ignore */
     }
+    notifyLearningDataChanged(DIARY_LAYOUT_KEY);
   }
 
   function sortPlanBlocks(blocks) {
@@ -1006,6 +1018,7 @@
           filesStore.delete(id);
         });
         transaction.oncomplete = function () {
+          notifyLearningDataChanged('skills-diary-db');
           resolve();
         };
         transaction.onerror = function () {
@@ -1028,6 +1041,7 @@
           filesStore.delete(file.id);
         });
         transaction.oncomplete = function () {
+          notifyLearningDataChanged('skills-diary-db');
           resolve();
         };
         transaction.onerror = function () {
@@ -1221,6 +1235,7 @@
       return Promise.reject(error);
     }
     return restoreDiaryData(data.diary || {}).then(function () {
+      notifyLearningDataChanged('skills-backup-restore');
       showToast('备份已恢复，正在刷新…');
       window.setTimeout(function () {
         window.location.reload();
@@ -1585,7 +1600,7 @@
             '</div>' +
           '</div>';
         }).join('') + '</div>'
-      : '<div class="plan-empty">这一天还没有计划，添加第一条吧。</div>';
+      : '<div class="plan-empty">这一天还没有计划，添加第一块吧。</div>';
 
     return '<div class="plan-date-row">' +
         '<label class="plan-date-field"><span>日期</span><input type="date" id="diaryPlanDate" value="' + escapeAttr(date) + '"></label>' +
@@ -1598,7 +1613,7 @@
       '</div>' +
       formMarkup +
       listMarkup +
-      '<p class="plan-rule">有日计划的日期，全部完成会自动打卡；未全部完成时，无法完成当日打卡。没有日计划仍按自主打卡的方式进行。</p>';
+      '<p class="plan-rule">有日计划的日期，全部完成会自动打卡；未全部完成时，当晚 00:00 取消当日打卡。没有日计划仍按原来的方式。</p>';
   }
 
   function renderDiaryLoading() {
@@ -1852,7 +1867,7 @@
         '<div class="note-field">' +
           '<div class="note-field-head"><span>附件</span><label class="btn btn-small note-file-picker">＋ 添加文件<input type="file" id="noteFiles" multiple></label></div>' +
           '<div id="noteFileList" class="note-file-list">' + noteFileListMarkup(note) + '</div>' +
-          '<p class="note-field-hint">单个文件不超过 50 MB；只留在这台设备。删掉日记时，附件一并移除。</p>' +
+          '<p class="note-field-hint">单个文件不超过 50 MB；开启 GitHub 同步后附件会一起同步（音乐音频不同步）。删掉日记时，附件一并移除。</p>' +
         '</div>' +
         '<div class="note-form-actions">' +
           '<button type="button" class="btn" data-close-note>取消</button>' +
@@ -2369,6 +2384,11 @@
         '<span class="nav-title">学习日记</span>' +
         '<span class="nav-count" data-diary-count>' + diaryCountLabel() + '</span>' +
       '</a>' +
+      '<button type="button" class="nav-link nav-study-link nav-sync-link" data-action="open-sync">' +
+        '<span class="nav-status-dot nav-sync-dot" aria-hidden="true"></span>' +
+        '<span class="nav-title">GitHub 同步</span>' +
+        '<span class="nav-count" data-sync-short>' + escapeHtml(syncShortLabel()) + '</span>' +
+      '</button>' +
     '</section>';
   }
 
@@ -2723,13 +2743,28 @@
     return '<button type="button" class="chip' + stateClass + '" data-item="' + escapeAttr(item) + '" data-status="' + status + '" aria-label="' + escapeAttr(item + statusText + '，查看详情') + '" title="' + escapeAttr(STATUS_LABELS[status] + ' · 查看详情') + '">' + escapeHtml(item) + '</button>';
   }
 
+  function syncButtonLabel() {
+    if (window.SkillsSync && typeof window.SkillsSync.getLabel === 'function') {
+      return window.SkillsSync.getLabel();
+    }
+    return 'GitHub 同步';
+  }
+
+  function syncShortLabel() {
+    if (window.SkillsSync && typeof window.SkillsSync.getShortLabel === 'function') {
+      return window.SkillsSync.getShortLabel();
+    }
+    return '未连接';
+  }
+
   function siteFooterMarkup() {
     var links = DATA.map(function (domain) {
       return '<a href="' + escapeAttr(encodeURI(domain.source)) + '" target="_blank" rel="noopener">' + escapeHtml(domain.name) + '源文档</a>';
     }).join('');
     return '<footer class="site-footer">' +
-      '<div class="footer-copy">Skills 硬技能体系 · 2026 统一版 · 学习状态与打卡记录保存在本机浏览器</div>' +
+      '<div class="footer-copy">Skills 硬技能体系 · 2026 统一版 · 学习状态与打卡记录默认保存在本机浏览器，可同步到 GitHub</div>' +
       '<div class="footer-actions">' + links +
+        '<button type="button" class="link-btn" data-action="open-sync" data-sync-label>' + escapeHtml(syncButtonLabel()) + '</button>' +
         '<button type="button" class="link-btn" data-action="export-backup">备份学习数据</button>' +
         '<button type="button" class="link-btn" data-action="import-backup">恢复备份</button>' +
         '<button type="button" class="link-btn" data-action="reset-statuses">清除学习状态</button>' +
@@ -2998,6 +3033,7 @@
     } catch (error) {
       /* ignore */
     }
+    notifyLearningDataChanged(PUSH_LEARNED_KEY);
   }
 
   function markPushResultLearned(itemKey, url) {
@@ -3034,6 +3070,7 @@
     } catch (error) {
       /* ignore */
     }
+    notifyLearningDataChanged(PUSH_HISTORY_KEY);
   }
 
   function pushHistoryId(itemKey, url) {
@@ -4473,7 +4510,7 @@
   }
 
   function onKeyDown(event) {
-    if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !isTypingTarget(event.target) && !isDrawerOpen() && !isCheckinOpen() && !isNoteModalOpen() && !document.body.classList.contains('nav-open')) {
+    if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !isTypingTarget(event.target) && !isDrawerOpen() && !isCheckinOpen() && !isNoteModalOpen() && !document.body.classList.contains('sync-open') && !document.body.classList.contains('nav-open')) {
       event.preventDefault();
       ui.searchInput.focus();
       ui.searchInput.select();
@@ -4730,6 +4767,9 @@
   }
 
   function bindEvents() {
+    window.addEventListener('skills-toast', function (event) {
+      if (event && event.detail && event.detail.message) showToast(event.detail.message);
+    });
     window.addEventListener('hashchange', scheduleRoute);
     window.addEventListener('popstate', scheduleRoute);
     window.addEventListener('resize', function () {
@@ -4763,7 +4803,7 @@
     ui.menuToggle.addEventListener('click', toggleMobileNav);
     ui.sidebarScrim.addEventListener('click', closeMobileNav);
     ui.sidebarNav.addEventListener('click', function (event) {
-      if (event.target.closest('a')) closeMobileNav();
+      if (event.target.closest('a') || event.target.closest('[data-action="open-sync"]')) closeMobileNav();
     });
 
     ui.main.addEventListener('click', onMainClick);
@@ -4830,4 +4870,5 @@
   }
 
   init();
+  window.dispatchEvent(new Event('skills-app-ready'));
 })();

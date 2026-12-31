@@ -149,6 +149,14 @@
     }
   }
 
+  function notifySyncDataChanged(key) {
+    try {
+      window.dispatchEvent(new CustomEvent('skills-data-changed', { detail: { key: key } }));
+    } catch (error) {
+      /* ignore */
+    }
+  }
+
   function savePlaylistState() {
     try {
       localStorage.setItem(STORAGE_PLAYLIST, JSON.stringify({
@@ -156,6 +164,7 @@
         playlistIds: state.playlistIds,
         autoUpdate: state.autoUpdate
       }));
+      notifySyncDataChanged(STORAGE_PLAYLIST);
     } catch (error) {
       /* ignore */
     }
@@ -178,6 +187,7 @@
   function saveHistory() {
     try {
       localStorage.setItem(STORAGE_HISTORY, JSON.stringify(state.history.slice(0, HISTORY_LIMIT)));
+      notifySyncDataChanged(STORAGE_HISTORY);
     } catch (error) {
       /* ignore */
     }
