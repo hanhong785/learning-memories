@@ -6055,6 +6055,7 @@ body.music-open {
   min-height: 0;
   padding: 16px 16px 18px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
 }
 

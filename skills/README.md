@@ -103,6 +103,8 @@ cd /d "D:\01_Applications\03_Development\XAMPP 8.3.37\Program\htdocs\skills"
 
 生成的 JS 数据文件带有 `window.SKILL_DOMAINS` 注册代码，需通过 `index.html` 加载。按条目联网推送需要 Apache 和 PHP 在后台运行；也可以直接双击 `index.html` 使用，推送会请求本机的 `http://localhost/skills/api/push.php`。
 
+生成的数据采用无排版空白的紧凑 JSON，以减小下载和解析开销；请始终通过构建脚本重新生成，不要手工编辑这两个文件。
+
 ### 构建规则
 
 - `##` 标题生成模块；`###` 标题生成分组；分组内的 `-` 列表按顿号 `、` 与分号 `；` 切分条目，括号内的分隔符不切分。

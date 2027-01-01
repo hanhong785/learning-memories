@@ -266,7 +266,8 @@ function summarize(domain) {
 
 function writeDomainFile(domain) {
   const file = path.join(outDir, `${domain.id}.js`);
-  const json = JSON.stringify(domain, null, 2)
+  // 紧凑输出可显著减小浏览器需要下载和解析的数据体积；生成内容仍保持完整、确定。
+  const json = JSON.stringify(domain)
     .replace(/\u2028/g, '\\u2028')
     .replace(/\u2029/g, '\\u2029');
   const content = `/* 本文件由 tools/build-data.mjs 自动生成，请勿手动编辑。\n * 数据来源：${domain.source} */\n(function (root) {\n  var domains = root.SKILL_DOMAINS || (root.SKILL_DOMAINS = []);\n  domains.push(${json});\n})(typeof window !== 'undefined' ? window : globalThis);\n`;

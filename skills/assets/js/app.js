@@ -23,6 +23,7 @@
   var STATUS_ORDER = ['todo', 'learning', 'done'];
   var MAX_TITLE_RESULTS = 60;
   var MAX_ITEM_RESULTS = 300;
+  var HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
   var ICON = {
     search: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M20 20l-3.6-3.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
@@ -127,7 +128,7 @@
 
   function escapeHtml(value) {
     return String(value).replace(/[&<>"']/g, function (ch) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+      return HTML_ESCAPES[ch];
     });
   }
 
@@ -186,7 +187,7 @@
     var key = normalizeKey(item);
     var record = itemIndex.get(key);
     if (!record) {
-      record = { key: key, name: item, occurrences: [] };
+      record = { key: key, name: item, searchText: String(item).toLowerCase(), occurrences: [] };
       itemIndex.set(key, record);
     }
     record.occurrences.push(occurrence);
@@ -231,10 +232,10 @@
 
       domain.sections.forEach(function (section) {
         var sectionKeySet = new Set();
-        titleEntries.push({ type: 'section', name: section.title, domain: domain, section: section });
+        titleEntries.push({ type: 'section', name: section.title, searchText: section.title.toLowerCase(), domain: domain, section: section });
 
         section.groups.forEach(function (group) {
-          titleEntries.push({ type: 'group', name: group.title, domain: domain, section: section, group: group });
+          titleEntries.push({ type: 'group', name: group.title, searchText: group.title.toLowerCase(), domain: domain, section: section, group: group });
 
           group.blocks.forEach(function (block) {
             block.items.forEach(function (item) {
@@ -259,7 +260,8 @@
       sectionCounts.set(domain.id, counts);
 
       domain.tables.forEach(function (table) {
-        titleEntries.push({ type: 'table', name: table.id + ' ' + table.title, domain: domain, table: table });
+        var tableName = table.id + ' ' + table.title;
+        titleEntries.push({ type: 'table', name: tableName, searchText: tableName.toLowerCase(), domain: domain, table: table });
         table.rows.forEach(function (row) {
           row.items.forEach(function (item) {
             addItem(item, {
@@ -961,6 +963,7 @@
         reject(new Error('当前浏览器不支持 IndexedDB'));
         return;
       }
+      var blocked = false;
       var request = window.indexedDB.open(NOTE_DB_NAME, 1);
       request.onupgradeneeded = function () {
         var db = request.result;
@@ -968,13 +971,23 @@
         if (!db.objectStoreNames.contains('files')) db.createObjectStore('files', { keyPath: 'id' });
       };
       request.onsuccess = function () {
-        resolve(request.result);
+        var db = request.result;
+        if (blocked) {
+          db.close();
+          return;
+        }
+        db.onversionchange = function () {
+          db.close();
+          diaryDbPromise = null;
+        };
+        resolve(db);
       };
       request.onerror = function () {
         diaryDbPromise = null;
         reject(request.error || new Error('无法打开日记数据库'));
       };
       request.onblocked = function () {
+        blocked = true;
         diaryDbPromise = null;
         reject(new Error('日记数据库被其他页面占用'));
       };
@@ -4095,7 +4108,7 @@
     var titleMatches = [];
     titleEntries.forEach(function (entry) {
       if (scope !== 'all' && entry.domain.id !== scope) return;
-      var lower = entry.name.toLowerCase();
+      var lower = entry.searchText;
       if (!tokens.every(function (token) { return lower.includes(token); })) return;
       titleMatches.push({ entry: entry, score: scoreName(entry.name, queryLower), length: entry.name.length });
     });
@@ -4105,7 +4118,7 @@
 
     var itemMatches = [];
     itemIndex.forEach(function (record) {
-      var lower = record.name.toLowerCase();
+      var lower = record.searchText;
       if (!tokens.every(function (token) { return lower.includes(token); })) return;
       var occurrences = scope === 'all'
         ? record.occurrences

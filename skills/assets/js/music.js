@@ -8,6 +8,7 @@
   var STORAGE_VERSION_NOW = '2';
   var MUSIC_DB_NAME = 'skills-music-db';
   var HISTORY_LIMIT = 80;
+  var HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
   var CLOSE_ICON = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
   var PLAY_ICON = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>';
@@ -37,6 +38,9 @@
     visualizerFrame: null,
     fxFrame: null,
     fx: null,
+    fxLastTime: 0,
+    freqData: null,
+    waveData: null,
     amplitude: 0,
     colors: null,
     visualizerCanvas: null,
@@ -57,7 +61,7 @@
 
   function escapeHtml(value) {
     return String(value).replace(/[&<>"']/g, function (ch) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+      return HTML_ESCAPES[ch];
     });
   }
 
@@ -1318,25 +1322,22 @@
 
   function getFrequencyData() {
     if (!state.analyser || !state.ctx || state.ctx.state !== 'running') return null;
-    var data = new Uint8Array(state.analyser.frequencyBinCount);
-    state.analyser.getByteFrequencyData(data);
-    return data;
+    var length = state.analyser.frequencyBinCount;
+    if (!state.freqData || state.freqData.length !== length) {
+      state.freqData = new Uint8Array(length);
+    }
+    state.analyser.getByteFrequencyData(state.freqData);
+    return state.freqData;
   }
 
   function getWaveformData() {
     if (!state.analyser || !state.ctx || state.ctx.state !== 'running') return null;
-    var data = new Uint8Array(state.analyser.fftSize);
-    state.analyser.getByteTimeDomainData(data);
-    return data;
-  }
-
-  function getNodeAudioData() {
-    var data = getFrequencyData();
-    if (!data) return null;
-    var sum = 0;
-    var count = Math.min(80, data.length);
-    for (var i = 0; i < count; i += 1) sum += data[i];
-    return sum / (count * 255);
+    var length = state.analyser.fftSize;
+    if (!state.waveData || state.waveData.length !== length) {
+      state.waveData = new Uint8Array(length);
+    }
+    state.analyser.getByteTimeDomainData(state.waveData);
+    return state.waveData;
   }
 
   function startVisualizer() {
@@ -1416,7 +1417,10 @@
       state.amplitude += (0.08 - state.amplitude) * 0.04;
       return;
     }
-    var target = getNodeAudioData() || 0;
+    var sum = 0;
+    var count = Math.min(80, data.length);
+    for (var i = 0; i < count; i += 1) sum += data[i];
+    var target = count ? sum / (count * 255) : 0;
     state.amplitude += (target - state.amplitude) * 0.12;
   }
 
@@ -1432,6 +1436,12 @@
 
   function drawAmbient(time) {
     if (!state.fx) return;
+    // 高刷新率屏幕上最多按约 30 FPS 绘制，视觉观感接近，同时明显降低后台特效开销。
+    if (time - state.fxLastTime < 32) {
+      state.fxFrame = window.requestAnimationFrame(drawAmbient);
+      return;
+    }
+    state.fxLastTime = time;
     updateAmplitude();
     var fx = state.fx;
     var ctx = fx.ctx;

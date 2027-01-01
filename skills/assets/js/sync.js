@@ -13,6 +13,7 @@
   var STATE_PATH = 'learning-sync.json';
   var FILES_PREFIX = 'files/';
   var DIARY_DB = 'skills-diary-db';
+  var HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   var SYNC_LOCAL_KEYS = [
     'skills-status-v1',
     'skills-checkin-v1',
@@ -137,7 +138,7 @@
 
   function escapeHtml(value) {
     return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+      return HTML_ESCAPES[ch];
     });
   }
 
@@ -247,18 +248,31 @@
         reject(new Error('当前浏览器不支持 IndexedDB'));
         return;
       }
+      var blocked = false;
       var request = window.indexedDB.open(DIARY_DB, 1);
       request.onupgradeneeded = function () {
         var db = request.result;
         if (!db.objectStoreNames.contains('notes')) db.createObjectStore('notes', { keyPath: 'id' });
         if (!db.objectStoreNames.contains('files')) db.createObjectStore('files', { keyPath: 'id' });
       };
-      request.onsuccess = function () { resolve(request.result); };
+      request.onsuccess = function () {
+        var db = request.result;
+        if (blocked) {
+          db.close();
+          return;
+        }
+        db.onversionchange = function () {
+          db.close();
+          dbPromise = null;
+        };
+        resolve(db);
+      };
       request.onerror = function () {
         dbPromise = null;
         reject(request.error || new Error('无法打开日记数据库'));
       };
       request.onblocked = function () {
+        blocked = true;
         dbPromise = null;
         reject(new Error('日记数据库被其他页面占用'));
       };
