@@ -2906,6 +2906,7 @@ a.note-module:hover {
 
 .note-field > input[type="text"],
 .note-field > input[type="date"],
+.note-field > input[type="time"],
 .note-field > select,
 .note-field > textarea {
   width: 100%;
@@ -2929,6 +2930,7 @@ a.note-module:hover {
 
 .note-field > input[type="text"]:focus,
 .note-field > input[type="date"]:focus,
+.note-field > input[type="time"]:focus,
 .note-field > select:focus,
 .note-field > textarea:focus {
   border-color: var(--note-accent);
@@ -5945,6 +5947,7 @@ body.music-open {
 }
 
 .diary-workspace {
+  --diary-panel-height: clamp(580px, 62vh, 700px);
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
@@ -5967,6 +5970,7 @@ body.music-open {
 .diary-panel {
   display: flex;
   flex-direction: column;
+  height: var(--diary-panel-height);
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--diary-line);
@@ -6048,7 +6052,10 @@ body.music-open {
 
 .diary-panel-body {
   flex: 1 1 auto;
+  min-height: 0;
   padding: 16px 16px 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .diary-notes-panel .diary-panel-body {
@@ -6066,6 +6073,7 @@ body.music-open {
 }
 
 .diary-panel.is-collapsed {
+  height: auto;
   align-self: start;
 }
 
@@ -6415,6 +6423,14 @@ body.music-open {
   .diary-workspace.is-plan-collapsed,
   .diary-workspace.is-notes-collapsed.is-plan-collapsed {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .diary-panel {
+    height: auto;
+  }
+
+  .diary-panel-body {
+    overflow-y: visible;
   }
 
   .diary-panel.is-collapsed .diary-panel-head {
@@ -6824,5 +6840,30 @@ body.sync-open {
     margin-top: 0;
     padding-left: 12px;
     padding-right: 12px;
+  }
+}
+
+.plan-modal-time-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.plan-modal-time-row .note-field {
+  margin-bottom: 0;
+}
+
+.plan-modal .plan-modal-hint {
+  margin-top: 0;
+}
+
+@media (max-width: 560px) {
+  .plan-modal-time-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .plan-modal-date-field {
+    grid-column: 1 / -1;
   }
 }

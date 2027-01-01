@@ -60,6 +60,8 @@
     checkinPanel: document.getElementById('checkinPanel'),
     noteModal: document.getElementById('noteModal'),
     noteModalPanel: document.getElementById('noteModalPanel'),
+    planModal: document.getElementById('planModal'),
+    planPanel: document.getElementById('planPanel'),
     themeToggle: document.getElementById('themeToggle'),
     drawer: document.getElementById('drawer'),
     drawerInner: document.getElementById('drawerInner'),
@@ -77,6 +79,7 @@
     toastTimer: null,
     diaryFilters: { date: '', module: 'all', group: '' },
     noteLastFocused: null,
+    planLastFocused: null,
     planDate: dateKey(new Date()),
     planEditingId: null
   };
@@ -616,6 +619,7 @@
 
   function openCheckinModal() {
     closeNoteModal(false);
+    closePlanModal(false);
     closeDrawer(false);
     closeMobileNav();
     renderCheckinModal();
@@ -649,7 +653,8 @@
   function syncModalBodyLock() {
     var checkinOpen = ui.checkinModal && ui.checkinModal.classList.contains('is-open');
     var noteOpen = ui.noteModal && ui.noteModal.classList.contains('is-open');
-    document.body.classList.toggle('modal-open', Boolean(checkinOpen || noteOpen));
+    var planOpen = ui.planModal && ui.planModal.classList.contains('is-open');
+    document.body.classList.toggle('modal-open', Boolean(checkinOpen || noteOpen || planOpen));
   }
 
   function isCheckinOpen() {
@@ -1819,6 +1824,7 @@
 
   function openNoteModal(note, defaults, trigger) {
     closeCheckinModal(false);
+    closePlanModal(false);
     closeDrawer(false);
     closeMobileNav();
 
@@ -1937,6 +1943,149 @@
   function trapNoteFocus(event) {
     if (!isNoteModalOpen()) return;
     trapFocusIn(event, ui.noteModal);
+  }
+
+  function isPlanModalOpen() {
+    return Boolean(ui.planModal && ui.planModal.classList.contains('is-open'));
+  }
+
+  function trapPlanFocus(event) {
+    if (!isPlanModalOpen()) return;
+    trapFocusIn(event, ui.planModal);
+  }
+
+  function openPlanModal(trigger) {
+    closeNoteModal(false);
+    closeCheckinModal(false);
+    closeDrawer(false);
+    closeMobileNav();
+
+    state.planLastFocused = trigger || document.activeElement;
+    var dateValue = currentPlanDate();
+    ui.planPanel.innerHTML =
+      '<form id="planModalForm" class="note-form plan-modal-form" novalidate>' +
+        '<div class="checkin-head note-form-head">' +
+          '<div class="checkin-head-main">' +
+            '<span class="checkin-head-icon" aria-hidden="true">' + ICON.calendar + '</span>' +
+            '<div>' +
+              '<p class="eyebrow">DAYBOOK · 计划</p>' +
+              '<h2 id="planModalTitle">写日计划</h2>' +
+            '</div>' +
+          '</div>' +
+          '<button type="button" class="icon-btn" data-close-plan aria-label="关闭日计划">' + ICON.close + '</button>' +
+        '</div>' +
+        '<div class="plan-modal-time-row">' +
+          '<label class="note-field plan-modal-date-field"><span>日期 <em>*</em></span><input type="date" id="planModalDate" value="' + escapeAttr(dateValue) + '"></label>' +
+          '<label class="note-field"><span>开始 <span class="note-field-optional">可选</span></span><input type="time" id="planModalStart"></label>' +
+          '<label class="note-field"><span>结束 <span class="note-field-optional">可选</span></span><input type="time" id="planModalEnd"></label>' +
+        '</div>' +
+        '<label class="note-field"><span>计划内容 <em>*</em></span><input type="text" id="planModalTitleInput" maxlength="120" autocomplete="off" placeholder="例如：复习第三章、完成习题"></label>' +
+        '<p class="note-field-hint plan-modal-hint">时间段可以留空；全部计划完成后会自动打卡。</p>' +
+        '<div class="note-form-actions">' +
+          '<button type="button" class="btn" data-close-plan>取消</button>' +
+          '<button type="submit" class="btn btn-primary">保存日计划</button>' +
+        '</div>' +
+      '</form>';
+
+    ui.planModal.classList.add('is-open');
+    ui.planModal.setAttribute('aria-hidden', 'false');
+    syncModalBodyLock();
+    ui.planPanel.scrollTop = 0;
+
+    var titleInput = ui.planPanel.querySelector('#planModalTitleInput');
+    if (titleInput) {
+      try {
+        titleInput.focus({ preventScroll: true });
+      } catch (error) {
+        titleInput.focus();
+      }
+    }
+  }
+
+  function closePlanModal(restoreFocus) {
+    if (!ui.planModal || !ui.planModal.classList.contains('is-open')) return;
+    ui.planModal.classList.remove('is-open');
+    ui.planModal.setAttribute('aria-hidden', 'true');
+    syncModalBodyLock();
+    ui.planPanel.innerHTML = '';
+
+    if (restoreFocus !== false && state.planLastFocused && document.contains(state.planLastFocused) && typeof state.planLastFocused.focus === 'function') {
+      try {
+        state.planLastFocused.focus({ preventScroll: true });
+      } catch (error) {
+        state.planLastFocused.focus();
+      }
+    }
+    state.planLastFocused = null;
+  }
+
+  function onPlanModalClick(event) {
+    if (event.target === ui.planModal || event.target.closest('[data-close-plan]')) {
+      event.preventDefault();
+      closePlanModal(true);
+    }
+  }
+
+  function onPlanModalSubmit(event) {
+    if (event.target.id !== 'planModalForm') return;
+    event.preventDefault();
+
+    var dateInput = ui.planPanel.querySelector('#planModalDate');
+    var titleInput = ui.planPanel.querySelector('#planModalTitleInput');
+    var startInput = ui.planPanel.querySelector('#planModalStart');
+    var endInput = ui.planPanel.querySelector('#planModalEnd');
+    var date = dateInput ? dateInput.value : '';
+    var title = titleInput ? titleInput.value.trim() : '';
+    var start = startInput ? startInput.value : '';
+    var end = endInput ? endInput.value : '';
+
+    if (!parseDateStrict(date)) {
+      showToast('请选择有效的日期');
+      if (dateInput) dateInput.focus();
+      return;
+    }
+    if (!title) {
+      showToast('请填写日计划内容');
+      if (titleInput) titleInput.focus();
+      return;
+    }
+    if (start && !end) {
+      showToast('请同时填写结束时间，或都留空');
+      return;
+    }
+    if (!start && end) {
+      showToast('请同时填写开始时间，或都留空');
+      return;
+    }
+    if (start && end && end <= start) {
+      showToast('结束时间需要晚于开始时间');
+      return;
+    }
+
+    var entry = dailyPlans[date];
+    if (!entry) {
+      entry = { blocks: [], updatedAt: Date.now() };
+      dailyPlans[date] = entry;
+    }
+    entry.blocks.push({
+      id: makeId('plan'),
+      title: title,
+      start: start,
+      end: end,
+      done: false,
+      createdAt: Date.now()
+    });
+    entry.updatedAt = Date.now();
+    sortPlanBlocks(entry.blocks);
+    state.planDate = date;
+    state.planEditingId = null;
+    diaryLayout.planCollapsed = false;
+    saveDailyPlans();
+    saveDiaryLayout();
+    reconcilePlanCheckins();
+    closePlanModal(false);
+    if (state.route.name === 'diary') renderDiary();
+    showToast('日计划已添加');
   }
 
   function addPendingFiles(files) {
@@ -2175,39 +2324,6 @@
     state.planEditingId = null;
     saveDiaryLayout();
     if (state.route.name === 'diary') renderDiary();
-  }
-
-  function focusDiaryPlanForm() {
-    var planPanel = document.querySelector('.diary-plan-panel');
-    var titleInput = document.querySelector('[data-plan-form] [data-plan-field="title"]');
-    if (planPanel) {
-      var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      try {
-        planPanel.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
-      } catch (error) {
-        planPanel.scrollIntoView();
-      }
-    }
-    if (titleInput) {
-      try {
-        titleInput.focus({ preventScroll: true });
-      } catch (error) {
-        titleInput.focus();
-      }
-      if (typeof titleInput.select === 'function') titleInput.select();
-    }
-  }
-
-  function openDiaryPlanForm() {
-    var needsRender = diaryLayout.planCollapsed === true || Boolean(state.planEditingId);
-    state.planEditingId = null;
-    if (diaryLayout.planCollapsed) {
-      diaryLayout.planCollapsed = false;
-      saveDiaryLayout();
-    }
-    if (state.route.name !== 'diary') return;
-    if (needsRender) renderDiary();
-    window.requestAnimationFrame(focusDiaryPlanForm);
   }
 
   function beginPlanBlockEdit(id) {
@@ -4546,7 +4662,7 @@
   }
 
   function onKeyDown(event) {
-    if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !isTypingTarget(event.target) && !isDrawerOpen() && !isCheckinOpen() && !isNoteModalOpen() && !document.body.classList.contains('sync-open') && !document.body.classList.contains('nav-open')) {
+    if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !isTypingTarget(event.target) && !isDrawerOpen() && !isCheckinOpen() && !isNoteModalOpen() && !isPlanModalOpen() && !document.body.classList.contains('sync-open') && !document.body.classList.contains('nav-open')) {
       event.preventDefault();
       ui.searchInput.focus();
       ui.searchInput.select();
@@ -4556,6 +4672,10 @@
     if (event.key === 'Escape') {
       if (isNoteModalOpen()) {
         closeNoteModal(true);
+        return;
+      }
+      if (isPlanModalOpen()) {
+        closePlanModal(true);
         return;
       }
       if (isCheckinOpen()) {
@@ -4742,7 +4862,7 @@
     var newPlan = event.target.closest('[data-action="new-plan"]');
     if (newPlan) {
       event.preventDefault();
-      openDiaryPlanForm();
+      openPlanModal(newPlan);
       return;
     }
     var newNote = event.target.closest('[data-action="new-note"]');
@@ -4860,6 +4980,10 @@
     ui.noteModal.addEventListener('change', onNoteModalChange);
     ui.noteModal.addEventListener('submit', onNoteFormSubmit);
     ui.noteModal.addEventListener('keydown', trapNoteFocus);
+
+    ui.planModal.addEventListener('click', onPlanModalClick);
+    ui.planModal.addEventListener('submit', onPlanModalSubmit);
+    ui.planModal.addEventListener('keydown', trapPlanFocus);
 
     ui.checkinModal.addEventListener('click', function (event) {
       if (event.target === ui.checkinModal) {
