@@ -1749,7 +1749,10 @@
               '<span class="meta-chip"><strong>' + totalPlanDays.toLocaleString('zh-CN') + '</strong> 天有计划</span>' +
             '</div>' +
           '</div>' +
-          '<button type="button" class="btn btn-primary diary-new-note" data-action="new-note">＋ 写日记</button>' +
+          '<div class="diary-head-actions">' +
+            '<button type="button" class="btn diary-new-plan" data-action="new-plan">＋ 日计划</button>' +
+            '<button type="button" class="btn btn-primary diary-new-note" data-action="new-note">＋ 写日记</button>' +
+          '</div>' +
         '</header>' +
         '<div class="' + workspaceClass + '">' +
           notesPanel +
@@ -2172,6 +2175,39 @@
     state.planEditingId = null;
     saveDiaryLayout();
     if (state.route.name === 'diary') renderDiary();
+  }
+
+  function focusDiaryPlanForm() {
+    var planPanel = document.querySelector('.diary-plan-panel');
+    var titleInput = document.querySelector('[data-plan-form] [data-plan-field="title"]');
+    if (planPanel) {
+      var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      try {
+        planPanel.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
+      } catch (error) {
+        planPanel.scrollIntoView();
+      }
+    }
+    if (titleInput) {
+      try {
+        titleInput.focus({ preventScroll: true });
+      } catch (error) {
+        titleInput.focus();
+      }
+      if (typeof titleInput.select === 'function') titleInput.select();
+    }
+  }
+
+  function openDiaryPlanForm() {
+    var needsRender = diaryLayout.planCollapsed === true || Boolean(state.planEditingId);
+    state.planEditingId = null;
+    if (diaryLayout.planCollapsed) {
+      diaryLayout.planCollapsed = false;
+      saveDiaryLayout();
+    }
+    if (state.route.name !== 'diary') return;
+    if (needsRender) renderDiary();
+    window.requestAnimationFrame(focusDiaryPlanForm);
   }
 
   function beginPlanBlockEdit(id) {
@@ -4701,6 +4737,12 @@
     if (cancelPlanEdit) {
       event.preventDefault();
       cancelPlanBlockEdit();
+      return;
+    }
+    var newPlan = event.target.closest('[data-action="new-plan"]');
+    if (newPlan) {
+      event.preventDefault();
+      openDiaryPlanForm();
       return;
     }
     var newNote = event.target.closest('[data-action="new-note"]');

@@ -6784,3 +6784,45 @@ body.sync-open {
     flex: 1 1 auto;
   }
 }
+
+.diary-head-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex: 0 0 auto;
+  margin-top: 6px;
+}
+
+.diary-head-actions .diary-new-note {
+  margin-top: 0;
+}
+
+.diary-view .diary-new-plan {
+  padding: 11px 20px;
+  border-radius: 999px;
+  font-family: var(--diary-serif);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+@media (max-width: 760px) {
+  .diary-head-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 560px) {
+  .diary-head-actions {
+    flex-wrap: nowrap;
+  }
+
+  .diary-head-actions .btn {
+    flex: 1 1 0;
+    width: auto;
+    margin-top: 0;
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+}
